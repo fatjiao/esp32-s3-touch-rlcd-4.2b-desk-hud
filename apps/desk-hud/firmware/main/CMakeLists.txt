@@ -1,0 +1,6 @@
+idf_component_register(
+    SRCS "main.c" "network.c" "bridge.c"
+    INCLUDE_DIRS "."
+    PRIV_REQUIRES esp32_s3_touch_rlcd_4_2b ui esp_event esp_http_client
+                  esp_netif esp_timer esp_wifi lwip nvs_flash
+)

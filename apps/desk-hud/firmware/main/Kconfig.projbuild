@@ -1,0 +1,26 @@
+menu "Desk HUD Configuration"
+
+config DESK_HUD_WIFI_SSID
+    string "Wi-Fi SSID"
+    default ""
+    help
+        Leave empty for offline operation. Use a 2.4 GHz network.
+
+config DESK_HUD_WIFI_PASSWORD
+    string "Wi-Fi password"
+    default ""
+
+config DESK_HUD_BRIDGE_URL
+    string "PC Bridge snapshot URL"
+    default "http://192.168.1.28:8765/api/v1/snapshot"
+
+config DESK_HUD_POLL_INTERVAL_MS
+    int "PC Bridge poll interval (ms)"
+    range 250 3600000
+    default 2000
+
+config DESK_HUD_TZ
+    string "POSIX time zone"
+    default "CST-8"
+
+endmenu

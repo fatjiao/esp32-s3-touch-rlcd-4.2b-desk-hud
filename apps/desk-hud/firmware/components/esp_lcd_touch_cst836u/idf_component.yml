@@ -1,0 +1,8 @@
+dependencies:
+  espressif/esp_lcd_touch:
+    public: true
+    version: "1.2.1"
+  idf: '>=6.0.2'
+description: "ESP LCD Touch CST836U controller over I2C"
+license: Apache-2.0
+version: 1.0.0
