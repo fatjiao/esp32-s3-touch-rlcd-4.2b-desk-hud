@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ESP32-S3-Touch-RLCD-4.2B Desk HUD · 400×300 1-bit 原型</title>
+<style>
+  :root {
+    --ink: #111512;
+    --paper: #dce2d8;
+    --paper-dim: #cfd6cb;
+    --bg: #1e2124;
+    --panel: #272b30;
+    --border: #3a4048;
+    --text: #e6ebf0;
+    --muted: #98a2ad;
+    --scale: 1.5;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-drag: none; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    gap: 18px;
+  }
+  .top-bar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .top-bar h1 {
+    font-size: 16px;
+    margin: 0;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+  }
+  .badge {
+    font-size: 12px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: #31373f;
+    color: #c7d1db;
+    border: 1px solid var(--border);
+  }
+
+  /* Hardware bezel around exact 400x300 RLCD */
+  .device-shell {
+    background: #141618;
+    border: 2px solid #353a40;
+    border-radius: 18px;
+    padding: 18px 22px 16px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .screen-stage {
+    width: calc(400px * var(--scale));
+    height: calc(300px * var(--scale));
+    position: relative;
+    overflow: hidden;
+    border-radius: 4px;
+    border: 2px solid #0a0b0c;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,0.35);
+    background: var(--paper);
+  }
+  /* Exact 400x300 logical pixel viewport */
+  .rlcd {
+    width: 400px;
+    height: 300px;
+    transform: scale(var(--scale));
+    transform-origin: top left;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Consolas", "Microsoft YaHei", "PingFang SC", monospace;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    cursor: grab;
+    image-rendering: pixelated;
+  }
+  .rlcd:active { cursor: grabbing; }
+
+  /* Subtle reflective LCD pixel grid simulation */
+  .rlcd::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(rgba(17,21,18,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(17,21,18,0.03) 1px, transparent 1px);
+    background-size: 2px 2px;
+  }
+
+  /* 1-bit Status Bar (28px height) */
+  .status-bar {
+    height: 28px;
+    border-bottom: 2px solid var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 700;
+    flex-shrink: 0;
+    background: var(--paper);
+  }
+  .sb-left { display: flex; align-items: center; gap: 6px; }
+  .sb-page {
+    background: var(--ink);
+    color: var(--paper);
+    padding: 1px 6px;
+    font-size: 11px;
+    letter-spacing: 0.5px;
+  }
+  .sb-ai-pill {
+    font-size: 11px;
+    padding: 1px 6px;
+    border: 1.5px solid var(--ink);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .sb-ai-pill.alert {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .sb-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+  }
+
+  /* Main viewport area (250px) */
+  .pages-viewport {
+    width: 400px;
+    height: 250px;
+    overflow: hidden;
+    position: relative;
+    flex-shrink: 0;
+  }
+  .pages-track {
+    display: flex;
+    width: 1600px;
+    height: 250px;
+    transition: transform 0.2s steps(6, end);
+  }
+  .page {
+    width: 400px;
+    height: 250px;
+    flex-shrink: 0;
+    padding: 8px 10px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  /* Bottom navigation bar (22px) */
+  .nav-bar {
+    height: 22px;
+    border-top: 2px solid var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    font-size: 11px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .nav-tabs {
+    display: flex;
+    gap: 4px;
+  }
+  .nav-tab {
+    padding: 1px 7px;
+    cursor: pointer;
+    border: 1.5px solid transparent;
+  }
+  .nav-tab.active {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .nav-hint { font-size: 10px; }
+
+  /* Common 1-bit card primitives */
+  .box {
+    border: 2px solid var(--ink);
+    padding: 6px 8px;
+    background: var(--paper);
+  }
+  .box-inv {
+    border: 2px solid var(--ink);
+    padding: 6px 8px;
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .col { display: flex; flex-direction: column; gap: 4px; }
+  .bold { font-weight: 700; }
+  .mono { font-variant-numeric: tabular-nums; }
+  .clickable { cursor: pointer; }
+  .clickable:active { filter: invert(1); }
+
+  /* Page 0: Clock + Weather + SHTC3 */
+  .home-top {
+    display: grid;
+    grid-template-columns: 222px 1fr;
+    gap: 8px;
+    flex: 1;
+  }
+  .clock-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .clock-time {
+    font-size: 62px;
+    line-height: 1;
+    font-weight: 800;
+    letter-spacing: -2px;
+  }
+  .clock-sec {
+    font-size: 16px;
+    font-weight: 700;
+    margin-left: 2px;
+  }
+  .clock-date {
+    font-size: 14px;
+    font-weight: 700;
+    border-top: 2px solid var(--ink);
+    padding-top: 4px;
+  }
+  .env-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .env-section { display: flex; flex-direction: column; gap: 2px; }
+  .env-label {
+    font-size: 10px;
+    font-weight: 700;
+    background: var(--ink);
+    color: var(--paper);
+    display: inline-block;
+    padding: 0 4px;
+    align-self: flex-start;
+  }
+  .env-val { font-size: 20px; font-weight: 800; line-height: 1.15; }
+  .env-sub { font-size: 11px; font-weight: 700; }
+  .divider { border-top: 2px dashed var(--ink); margin: 2px 0; }
+  .home-ticker {
+    height: 44px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .mini-pill {
+    border: 2px solid var(--ink);
+    padding: 3px 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  /* Page 1: AI Dialog Status */
+  .ai-card {
+    border: 2px solid var(--ink);
+    padding: 7px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .ai-card.highlight {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .ai-state-tag {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 1px 6px;
+    border: 1.5px solid currentColor;
+  }
+  .ai-title {
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ai-meta { font-size: 11px; display: flex; justify-content: space-between; }
+
+  /* Page 2: AI Usage */
+  .usage-header {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .metric-big { font-size: 22px; font-weight: 800; line-height: 1.1; }
+  .metric-lbl { font-size: 10px; font-weight: 700; }
+  .bar-track {
+    height: 12px;
+    border: 2px solid var(--ink);
+    background: var(--paper);
+    position: relative;
+  }
+  .bar-fill {
+    height: 100%;
+    background: var(--ink);
+  }
+  .spark-bars {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    height: 54px;
+    gap: 6px;
+    padding-top: 4px;
+  }
+  .spark-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    height: 100%;
+    justify-content: flex-end;
+    gap: 2px;
+  }
+  .spark-bar {
+    width: 100%;
+    background: var(--ink);
+    min-height: 3px;
+  }
+  .spark-day { font-size: 9px; font-weight: 700; }
+
+  /* Page 3: Market */
+  .mkt-table {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+  }
+  .mkt-row {
+    display: grid;
+    grid-template-columns: 78px 1fr 82px 74px;
+    align-items: center;
+    border: 2px solid var(--ink);
+    padding: 4px 7px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .mkt-chg {
+    text-align: center;
+    padding: 1px 4px;
+    font-size: 11px;
+    font-weight: 800;
+    border: 1.5px solid var(--ink);
+  }
+  .mkt-chg.up {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .mkt-detail {
+    position: absolute;
+    inset: 28px 0 22px 0;
+    background: var(--paper);
+    padding: 8px 10px;
+    display: none;
+    flex-direction: column;
+    justify-content: space-between;
+    z-index: 10;
+  }
+  .mkt-detail.open { display: flex; }
+
+  /* Physical hardware button row */
+  .hw-buttons {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    font-size: 11px;
+    color: #8c96a0;
+  }
+  .hw-btn {
+    background: #23272c;
+    color: #dce3ea;
+    border: 1px solid #495059;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .hw-btn:hover { background: #2f353c; }
+  .hw-btn:active { transform: translateY(1px); }
+
+  /* External simulator controls */
+  .controls {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 16px;
+    max-width: 680px;
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ctrl-label { color: var(--muted); font-weight: 600; }
+  .ctrl-btn {
+    background: #1c2024;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .ctrl-btn.active { background: #3b82f6; border-color: #60a5fa; color: #fff; }
+  .hint {
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
+    max-width: 680px;
+  }
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+  <h1>ESP32-S3-Touch-RLCD-4.2B 工作桌面提示台</h1>
+  <span class="badge">400 × 300 · 1-bit 黑白无背光反射屏 (ST7305)</span>
+  <span class="badge">CST836U 滑动 + 点按交互</span>
+</div>
+
+<div class="device-shell">
+  <div class="screen-stage" id="stage">
+    <div class="rlcd" id="rlcd">
+      <!-- Top Global Status Bar (28px) -->
+      <div class="status-bar">
+        <div class="sb-left">
+          <span class="sb-page" id="sbPage">HOME</span>
+          <span class="sb-ai-pill alert" id="sbAiPill" title="点按直达 AI 状态页">● CODEX 运行中</span>
+        </div>
+        <div class="sb-right mono">
+          <span id="sbWifi">WiFi:OK</span>
+          <span id="sbBat">BAT 86%</span>
+        </div>
+      </div>
+
+      <!-- 4 Swipeable Pages (250px) -->
+      <div class="pages-viewport" id="viewport">
+        <div class="pages-track" id="track">
+
+          <!-- PAGE 0: HOME (Clock + Weather + SHTC3) -->
+          <div class="page">
+            <div class="home-top">
+              <div class="box clock-card">
+                <div class="row">
+                  <span class="bold" style="font-size:11px;">WORK DESK HUD</span>
+                  <span class="bold mono" style="font-size:11px;" id="ntpTag">NTP</span>
+                </div>
+                <div class="mono" style="display:flex;align-items:baseline;">
+                  <span class="clock-time" id="clockHM">16:28</span>
+                  <span class="clock-sec" id="clockS">42</span>
+                </div>
+                <div class="clock-date row">
+                  <span id="clockDate">2026-12-08</span>
+                  <span id="clockWeek">周二</span>
+                </div>
+              </div>
+
+              <div class="box env-card">
+                <div class="env-section clickable" id="btnWeatherRefresh" title="点按模拟刷新天气">
+                  <span class="env-label">室外 · 深圳</span>
+                  <div class="env-val mono" id="outTemp">22°C 晴</div>
+                  <div class="env-sub mono" id="outSub">18~25° · 湿度 52%</div>
+                </div>
+                <div class="divider"></div>
+                <div class="env-section">
+                  <span class="env-label">室内 · SHTC3</span>
+                  <div class="env-val mono">24.6°C</div>
+                  <div class="env-sub mono">湿度 48% · 舒适</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="home-ticker">
+              <div class="mini-pill clickable" id="jumpAi">
+                <div class="row"><span>AI 状态</span><span id="homeAiState">运行中</span></div>
+                <div style="font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="homeAiDesc">Codex: RLCD-4.2B 固件编译</div>
+              </div>
+              <div class="mini-pill clickable" id="jumpMarket">
+                <div class="row"><span>自选头条</span><span class="mono">NVDA +2.45%</span></div>
+                <div class="row mono" style="font-size:10px;"><span>NDX +0.82%</span><span>BTC -0.64%</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- PAGE 1: AI DIALOG STATUS -->
+          <div class="page">
+            <div class="ai-card highlight" id="cardCodex">
+              <div class="row">
+                <span class="bold" style="font-size:14px;">CODEX · ESP32-S3-RLCD-4.2B</span>
+                <span class="ai-state-tag" id="codexTag">RUNNING</span>
+              </div>
+              <div class="ai-title" id="codexTitle">正在构建 LVGL 9.5 桌面提示台 UI 与 PC 模拟器</div>
+              <div class="ai-meta mono">
+                <span id="codexMeta">耗时 01m 24s · 3 files</span>
+                <span>点按切换详情 ▸</span>
+              </div>
+            </div>
+
+            <div class="ai-card" id="cardAg">
+              <div class="row">
+                <span class="bold" style="font-size:14px;">ANTIGRAVITY · 主控协同</span>
+                <span class="ai-state-tag" id="agTag">WAIT INPUT</span>
+              </div>
+              <div class="ai-title" id="agTitle">等待确认 400×300 原型排版后派单给 Codex</div>
+              <div class="ai-meta mono">
+                <span id="agMeta">更新于 12s 前</span>
+                <span>点按标记已读 ▸</span>
+              </div>
+            </div>
+
+            <div class="box row" style="padding:4px 8px;font-size:11px;font-weight:700;">
+              <span id="pcSyncLine">PC Bridge: 192.168.1.28:8765 · 2s 轮询</span>
+              <span class="mono">OK</span>
+            </div>
+          </div>
+
+          <!-- PAGE 2: AI USAGE (ccusage) -->
+          <div class="page">
+            <div class="usage-header">
+              <div class="box clickable" id="toggleUsagePeriod" title="点按切换 今日/本月">
+                <div class="row">
+                  <span class="metric-lbl" id="usagePeriodLbl">今日总计 (点按切本月)</span>
+                  <span class="bold" style="font-size:10px;">↻</span>
+                </div>
+                <div class="metric-big mono" id="usageTokens">1.84M tok</div>
+                <div class="bold mono" style="font-size:11px;" id="usageCost">≈ $6.42 USD</div>
+              </div>
+              <div class="box col" style="justify-content:center;">
+                <div class="row" style="font-size:11px;font-weight:700;">
+                  <span>CODEX</span><span class="mono" id="codexPct">62% · 1.14M</span>
+                </div>
+                <div class="bar-track"><div class="bar-fill" id="codexBar" style="width:62%;"></div></div>
+                <div class="row" style="font-size:11px;font-weight:700;">
+                  <span>ANTIGRAVITY</span><span class="mono" id="agPct">38% · 0.70M</span>
+                </div>
+                <div class="bar-track"><div class="bar-fill" id="agBar" style="width:38%;"></div></div>
+              </div>
+            </div>
+
+            <div class="box" style="flex:1;display:flex;flex-direction:column;justify-content:space-between;">
+              <div class="row" style="font-size:11px;font-weight:700;">
+                <span>近 7 日消耗趋势（来源：本机 ccusage）</span>
+                <span class="mono" id="usagePeak">Peak 3.1M</span>
+              </div>
+              <div class="spark-bars" id="sparkBars"></div>
+            </div>
+          </div>
+
+          <!-- PAGE 3: MARKET -->
+          <div class="page">
+            <div class="row" style="font-size:11px;font-weight:700;">
+              <span>自选行情（反白=涨 · 白底框=跌 · 点按看分时）</span>
+              <span class="mono" id="mktTime">16:28</span>
+            </div>
+            <div class="mkt-table" id="mktTable"></div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- Market Detail Overlay -->
+      <div class="mkt-detail" id="mktDetail">
+        <div class="row">
+          <div>
+            <div class="bold" style="font-size:18px;" id="mdSym">NVDA</div>
+            <div class="bold" style="font-size:11px;" id="mdName">NVIDIA Corp.</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="bold mono" style="font-size:20px;" id="mdPrice">142.85</div>
+            <div class="mkt-chg up mono" id="mdChg">+2.45%</div>
+          </div>
+        </div>
+        <canvas id="mdCanvas" width="380" height="125" style="border:2px solid #111512;background:#dce2d8;"></canvas>
+        <div class="row" style="font-size:11px;font-weight:700;">
+          <span class="mono" id="mdRange">H: 144.10 · L: 139.20 · VOL: 38.2M</span>
+          <span class="box-inv clickable" id="mdClose" style="padding:2px 8px;">✕ 返回列表</span>
+        </div>
+      </div>
+
+      <!-- Bottom Nav Bar (22px) -->
+      <div class="nav-bar">
+        <div class="nav-tabs" id="navTabs">
+          <span class="nav-tab active" data-idx="0">1 时钟</span>
+          <span class="nav-tab" data-idx="1">2 AI状态</span>
+          <span class="nav-tab" data-idx="2">3 用量</span>
+          <span class="nav-tab" data-idx="3">4 行情</span>
+        </div>
+        <span class="nav-hint">◀ 滑动切页 ▶</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hw-buttons">
+    <span>ST7305 400×300 · 无背光反射屏</span>
+    <div style="display:flex;gap:8px;">
+      <button class="hw-btn" id="btnUserKey">物理 USER 键 (GPIO18 · 切页)</button>
+    </div>
+  </div>
+</div>
+
+<!-- External Simulator Controls -->
+<div class="controls">
+  <div class="ctrl-group">
+    <span class="ctrl-label">显示比例:</span>
+    <button class="ctrl-btn" data-scale="1">1:1 真实像素</button>
+    <button class="ctrl-btn active" data-scale="1.5">1.5×</button>
+    <button class="ctrl-btn" data-scale="2">2× 放大</button>
+  </div>
+  <div class="ctrl-group">
+    <span class="ctrl-label">模拟 AI 状态:</span>
+    <button class="ctrl-btn active" data-ai="running">运行中</button>
+    <button class="ctrl-btn" data-ai="waiting">等待确认</button>
+    <button class="ctrl-btn" data-ai="done">已完成</button>
+    <button class="ctrl-btn" data-ai="idle">空闲</button>
+  </div>
+  <div class="ctrl-group">
+    <span class="ctrl-label">PC 同步:</span>
+    <button class="ctrl-btn active" data-wifi="online">局域网在线</button>
+    <button class="ctrl-btn" data-wifi="offline">PC 离线降级</button>
+  </div>
+  <div class="ctrl-group">
+    <span class="ctrl-label">环境光:</span>
+    <button class="ctrl-btn" data-light="#e8eee4">窗边强光</button>
+    <button class="ctrl-btn active" data-light="#dce2d8">室内灯光</button>
+    <button class="ctrl-btn" data-light="#bcc4b8">偏暗</button>
+  </div>
+</div>
+
+<div class="hint">
+  交互提示：在 400×300 屏幕区域内 <strong>按住鼠标左右拖动</strong> 模拟触摸滑屏；<strong>点按</strong> 底部标签、首页卡片、AI 卡片、用量切换（今日/本月）或任意股票行可查看交互效果。
+</div>
+
+<script>
+const PAGE_NAMES = ["HOME", "AI LIVE", "USAGE", "MARKET"];
+let currentPage = 0;
+let usageMode = "today";
+let wifiOnline = true;
+
+const track = document.getElementById("track");
+const sbPage = document.getElementById("sbPage");
+const navTabs = Array.from(document.querySelectorAll(".nav-tab"));
+const mktDetail = document.getElementById("mktDetail");
+
+function goPage(idx) {
+  currentPage = (idx + 4) % 4;
+  mktDetail.classList.remove("open");
+  track.style.transform = `translateX(${-currentPage * 400}px)`;
+  sbPage.textContent = PAGE_NAMES[currentPage];
+  navTabs.forEach((t, i) => t.classList.toggle("active", i === currentPage));
+}
+
+navTabs.forEach(t => t.addEventListener("click", () => goPage(Number(t.dataset.idx))));
+document.getElementById("btnUserKey").addEventListener("click", () => goPage(currentPage + 1));
+document.getElementById("sbAiPill").addEventListener("click", () => goPage(1));
+document.getElementById("jumpAi").addEventListener("click", () => goPage(1));
+document.getElementById("jumpMarket").addEventListener("click", () => goPage(3));
+
+// Drag / swipe simulation on 400x300 screen
+const rlcd = document.getElementById("rlcd");
+let dragStartX = null;
+rlcd.addEventListener("pointerdown", e => { dragStartX = e.clientX; });
+rlcd.addEventListener("pointerup", e => {
+  if (dragStartX === null) return;
+  const dx = e.clientX - dragStartX;
+  dragStartX = null;
+  if (Math.abs(dx) > 40) {
+    if (dx < 0 && currentPage < 3) goPage(currentPage + 1);
+    if (dx > 0 && currentPage > 0) goPage(currentPage - 1);
+  }
+});
+
+// Clock tick
+function updateClock() {
+  const now = new Date();
+  const pad = n => String(n).padStart(2, "0");
+  document.getElementById("clockHM").textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  document.getElementById("clockS").textContent = pad(now.getSeconds());
+  document.getElementById("mktTime").textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const days = ["周日","周一","周二","周三","周四","周五","周六"];
+  document.getElementById("clockDate").textContent = `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
+  document.getElementById("clockWeek").textContent = days[now.getDay()];
+}
+updateClock();
+setInterval(updateClock, 1000);
+
+// Usage toggle (Today / Month)
+const USAGE_DATA = {
+  today: {
+    lbl: "今日总计 (点按切本月)",
+    tok: "1.84M tok",
+    cost: "≈ $6.42 USD",
+    cPct: 62, cTxt: "62% · 1.14M",
+    aPct: 38, aTxt: "38% · 0.70M",
+    peak: "Peak 3.1M",
+    bars: [
+      {d:"三", v:48}, {d:"四", v:72}, {d:"五", v:95}, {d:"六", v:34},
+      {d:"日", v:40}, {d:"一", v:82}, {d:"今", v:62}
+    ]
+  },
+  month: {
+    lbl: "本月累计 (点按切今日)",
+    tok: "42.6M tok",
+    cost: "≈ $148.9 USD",
+    cPct: 58, cTxt: "58% · 24.7M",
+    aPct: 42, aTxt: "42% · 17.9M",
+    peak: "日均 5.3M",
+    bars: [
+      {d:"W1", v:65}, {d:"W2", v:88}, {d:"W3", v:74}, {d:"W4", v:96},
+      {d:"D5", v:55}, {d:"D6", v:79}, {d:"今", v:68}
+    ]
+  }
+};
+function renderUsage() {
+  const u = USAGE_DATA[usageMode];
+  document.getElementById("usagePeriodLbl").textContent = u.lbl;
+  document.getElementById("usageTokens").textContent = u.tok;
+  document.getElementById("usageCost").textContent = u.cost;
+  document.getElementById("codexPct").textContent = u.cTxt;
+  document.getElementById("codexBar").style.width = u.cPct + "%";
+  document.getElementById("agPct").textContent = u.aTxt;
+  document.getElementById("agBar").style.width = u.aPct + "%";
+  document.getElementById("usagePeak").textContent = u.peak;
+  const wrap = document.getElementById("sparkBars");
+  wrap.innerHTML = u.bars.map(b =>
+    `<div class="spark-col"><div class="spark-bar" style="height:${Math.round(b.v * 0.42)}px"></div><span class="spark-day">${b.d}</span></div>`
+  ).join("");
+}
+renderUsage();
+document.getElementById("toggleUsagePeriod").addEventListener("click", () => {
+  usageMode = usageMode === "today" ? "month" : "today";
+  renderUsage();
+});
+
+// Market rows & 1-bit mini chart
+const STOCKS = [
+  { sym: "NVDA", name: "英伟达", price: "142.85", chg: "+2.45%", up: true, high: "144.10", low: "139.20", vol: "38.2M", pts: [139.8,140.4,140.1,141.2,141.9,141.5,142.3,143.1,142.6,142.85] },
+  { sym: "NDX",  name: "纳斯达克100", price: "21,486", chg: "+0.82%", up: true, high: "21,540", low: "21,290", vol: "INDEX", pts: [21310,21340,21325,21390,21410,21400,21455,21470,21460,21486] },
+  { sym: "TSLA", name: "特斯拉", price: "368.40", chg: "-1.18%", up: false, high: "375.00", low: "366.10", vol: "24.6M", pts: [374.2,373.5,374.0,371.8,370.9,371.4,369.2,368.8,369.1,368.4] },
+  { sym: "000300", name: "沪深300", price: "3,982.4", chg: "+0.54%", up: true, high: "3,995.0", low: "3,958.2", vol: "2810亿", pts: [3961,3966,3963,3971,3975,3973,3980,3986,3981,3982.4] },
+  { sym: "BTC",  name: "Bitcoin", price: "98,420", chg: "-0.64%", up: false, high: "99,350", low: "97,880", vol: "24H", pts: [99100,99220,98950,98800,98600,98750,98500,98300,98490,98420] }
+];
+const mktTable = document.getElementById("mktTable");
+STOCKS.forEach(s => {
+  const row = document.createElement("div");
+  row.className = "mkt-row";
+  row.innerHTML = `<span>${s.sym}</span><span>${s.name}</span><span class="mono" style="text-align:right;">${s.price}</span><span class="mkt-chg mono ${s.up ? "up" : ""}">${s.chg}</span>`;
+  row.addEventListener("click", () => openStockDetail(s));
+  mktTable.appendChild(row);
+});
+
+function openStockDetail(s) {
+  document.getElementById("mdSym").textContent = s.sym;
+  document.getElementById("mdName").textContent = s.name;
+  document.getElementById("mdPrice").textContent = s.price;
+  const chg = document.getElementById("mdChg");
+  chg.textContent = s.chg;
+  chg.className = "mkt-chg mono " + (s.up ? "up" : "");
+  document.getElementById("mdRange").textContent = `H: ${s.high} · L: ${s.low} · VOL: ${s.vol}`;
+  const c = document.getElementById("mdCanvas");
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  const min = Math.min(...s.pts), max = Math.max(...s.pts), span = (max - min) || 1;
+  // Dashed baseline
+  ctx.strokeStyle = "#111512";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(0, c.height * 0.5);
+  ctx.lineTo(c.width, c.height * 0.5);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Bold 1-bit polyline
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  s.pts.forEach((v, i) => {
+    const x = 14 + (i / (s.pts.length - 1)) * (c.width - 28);
+    const y = c.height - 16 - ((v - min) / span) * (c.height - 32);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  mktDetail.classList.add("open");
+}
+document.getElementById("mdClose").addEventListener("click", () => mktDetail.classList.remove("open"));
+
+// External simulator controls
+document.querySelectorAll("[data-scale]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("[data-scale]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    document.documentElement.style.setProperty("--scale", btn.dataset.scale);
+  });
+});
+
+const AI_PRESETS = {
+  running: { pill: "● CODEX 运行中", alert: true, cTag: "RUNNING", cTitle: "正在构建 LVGL 9.5 桌面提示台 UI 与 PC 模拟器", cMeta: "耗时 01m 24s · 3 files", hState: "运行中", hDesc: "Codex: RLCD-4.2B 固件编译", hi: true },
+  waiting: { pill: "▲ 等待你确认", alert: true, cTag: "WAIT INPUT", cTitle: "Codex 已停在方案确认步骤，等待你的回复", cMeta: "等待 00m 48s", hState: "待确认!", hDesc: "Codex 需要你确认参数", hi: true },
+  done:    { pill: "✓ 任务已完成", alert: false, cTag: "DONE", cTitle: "idf.py build 编译通过（Flash 占用 34%）", cMeta: "刚完成 · 可一键烧录", hState: "已完成", hDesc: "固件构建成功，可烧录", hi: false },
+  idle:    { pill: "○ AI 空闲", alert: false, cTag: "IDLE", cTitle: "当前无进行中的 Codex 派单任务", cMeta: "上次任务 18m 前", hState: "空闲", hDesc: "待命中 · 随时可派单", hi: false }
+};
+document.querySelectorAll("[data-ai]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("[data-ai]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const p = AI_PRESETS[btn.dataset.ai];
+    const pill = document.getElementById("sbAiPill");
+    pill.textContent = p.pill;
+    pill.classList.toggle("alert", p.alert);
+    document.getElementById("codexTag").textContent = p.cTag;
+    document.getElementById("codexTitle").textContent = p.cTitle;
+    document.getElementById("codexMeta").textContent = p.cMeta;
+    document.getElementById("homeAiState").textContent = p.hState;
+    document.getElementById("homeAiDesc").textContent = p.hDesc;
+    document.getElementById("cardCodex").classList.toggle("highlight", p.hi);
+  });
+});
+
+document.querySelectorAll("[data-wifi]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("[data-wifi]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    wifiOnline = btn.dataset.wifi === "online";
+    document.getElementById("sbWifi").textContent = wifiOnline ? "WiFi:OK" : "OFFLINE";
+    document.getElementById("ntpTag").textContent = wifiOnline ? "NTP" : "RTC";
+    document.getElementById("pcSyncLine").textContent = wifiOnline
+      ? "PC Bridge: 192.168.1.28:8765 · 2s 轮询"
+      : "PC 离线：已保留本地 RTC 时钟与 SHTC3 温湿度";
+  });
+});
+
+document.querySelectorAll("[data-light]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("[data-light]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    document.documentElement.style.setProperty("--paper", btn.dataset.light);
+  });
+});
+</script>
+</body>
+</html>
