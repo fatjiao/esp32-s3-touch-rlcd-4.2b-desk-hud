@@ -72,8 +72,14 @@
 - **官方 ESP-IDF 基线**：**ESP-IDF `v6.0.2`** + 官方组件 `esp32_s3_touch_rlcd_4_2b` + `esp_rlcd_st7305` + **LVGL `9.5.0`**（官方仓库 `examples/factory/` 包含完整出厂应用源码，含小智 AI / 天气 / 音乐 / 相册 / 传感器）。
 - **官方 Arduino 基线**：**Arduino-ESP32 `3.3.12`** + 公共库 `examples/arduino/libraries/board_config` + **LVGL `9.5.0`**。
   - 官方验证 FQBN：`esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi,USBMode=hwcdc,CDCOnBoot=cdc`
-- **本机现状**：
-  - 本机 Arduino IDE 内置 `arduino-cli 0.29.0`（2022）与 `esp32:esp32 2.0.5`，与官方 `3.3.12` 存在较大版本差，若走 Arduino 路线需先升级 `arduino-cli` 与 ESP32 Core。
-  - 本机尚未安装 ESP-IDF；若走 ESP-IDF 路线，安装 **ESP-IDF `v6.0.2`** 可同时兼容你的 `ESP32-S3-Touch-RLCD-4.2B` 与 `ESP32-S3-Touch-AMOLED-2.16` 两块板。
+- **本机现状（已就绪）**：
+  - **ESP-IDF `v6.0.2`（`esp32s3` 工具链）已安装完成**：
+    - `IDF_PATH`: `C:\Espressif\v6.0.2\esp-idf`
+    - `IDF_TOOLS_PATH`: `C:\Espressif\tools`
+    - `IDF_PYTHON_ENV_PATH`: `C:\Espressif\tools\python_env\idf6.0_py3.11_env`
+    - PowerShell 激活脚本：`C:\Espressif\tools\Microsoft.v6.0.2.PowerShell_profile.ps1`
+    - EIM / VS Code 配置索引：`C:\Espressif\tools\eim_idf.json`
+    - VS Code 插件已安装：`espressif.esp-idf-extension`（v2.3.0）、`ms-vscode.cpptools`（v1.35.6）
+  - 本机另有 Arduino IDE（内置旧版 `arduino-cli 0.29.0` 与 `esp32:esp32 2.0.5`），但本板后续主线采用 **VS Code + ESP-IDF `v6.0.2`**。
 - **出厂恢复固件**：官方仓库 `firmware/` 目录提供 `FactoryOnly` 完整镜像（擦除后从 `0x0` 烧录）。
 - **注**：本机企业加密策略会给落盘 PDF 添加 `%TSD-Hea` 透明加密头（Windows 阅读器可正常打开，但沙箱脚本无法解析原始 PDF 字节），编码请优先以本文档和官方仓库源码为准。
