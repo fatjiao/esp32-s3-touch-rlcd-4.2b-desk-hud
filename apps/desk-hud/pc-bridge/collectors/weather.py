@@ -1,0 +1,41 @@
+from urllib.parse import urlencode
+
+from .remote import RemoteCache, fetch_json, number
+
+
+def weather_cache(city, city_zh):
+    location = (22.5455, 114.0683) if city.lower() == "shenzhen" else None
+    base = dict(city=city, city_zh=city_zh)
+
+    def fetch():
+        nonlocal location
+        if location is None:
+            query = urlencode({"name": city, "count": 1, "language": "en"})
+            result = fetch_json("https://geocoding-api.open-meteo.com/v1/search?" + query)["results"][0]
+            location = result["latitude"], result["longitude"]
+        query = urlencode({
+            "latitude": location[0], "longitude": location[1], "timezone": "auto",
+            "current": "temperature_2m,relative_humidity_2m,weather_code",
+            "daily": "temperature_2m_min,temperature_2m_max", "forecast_days": 1,
+        })
+        data = fetch_json("https://api.open-meteo.com/v1/forecast?" + query)
+        current, daily = data["current"], data["daily"]
+        code = int(number(current["weather_code"], 0, 99, 0))
+        if code == 0:
+            condition = "Clear"
+        elif code <= 3:
+            condition = "Cloudy"
+        elif code <= 48:
+            condition = "Fog"
+        elif 71 <= code <= 77 or code in (85, 86):
+            condition = "Snow"
+        else:
+            condition = "Storm" if code >= 95 else "Rain"
+        return dict(base, source="open-meteo", condition=condition,
+                    temp_c=number(current["temperature_2m"], -100, 100, 1),
+                    humidity_pct=number(current["relative_humidity_2m"], 0, 100, 1),
+                    low_c=number(daily["temperature_2m_min"][0], -100, 100, 1),
+                    high_c=number(daily["temperature_2m_max"][0], -100, 100, 1))
+
+    return RemoteCache(dict(base, condition="Unavailable", temp_c=None,
+                            humidity_pct=None, low_c=None, high_c=None), fetch, 600)

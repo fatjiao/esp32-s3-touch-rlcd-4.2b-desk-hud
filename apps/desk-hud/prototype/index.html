@@ -634,6 +634,10 @@
 <!-- External Simulator Controls -->
 <div class="controls">
   <div class="ctrl-group">
+    <button class="ctrl-btn" id="liveMode">连接 PC Bridge 实时数据</button>
+    <button class="ctrl-btn" id="demoMode">离线演示</button>
+  </div>
+  <div class="ctrl-group">
     <span class="ctrl-label">显示比例:</span>
     <button class="ctrl-btn" data-scale="1">1:1 真实像素</button>
     <button class="ctrl-btn active" data-scale="1.5">1.5×</button>
@@ -704,16 +708,16 @@ rlcd.addEventListener("pointerup", e => {
 
 // Clock tick
 function updateClock() {
-  const now = new Date();
+  const now = new Date(bridgeClock ? bridgeClock.time + performance.now() - bridgeClock.received : Date.now());
+  const get = part => now[(bridgeClock ? "getUTC" : "get") + part]();
   const pad = n => String(n).padStart(2, "0");
-  document.getElementById("clockHM").textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  document.getElementById("clockS").textContent = pad(now.getSeconds());
-  document.getElementById("mktTime").textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  document.getElementById("clockHM").textContent = `${pad(get("Hours"))}:${pad(get("Minutes"))}`;
+  document.getElementById("clockS").textContent = pad(get("Seconds"));
+  document.getElementById("mktTime").textContent = `${pad(get("Hours"))}:${pad(get("Minutes"))}`;
   const days = ["周日","周一","周二","周三","周四","周五","周六"];
-  document.getElementById("clockDate").textContent = `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
-  document.getElementById("clockWeek").textContent = days[now.getDay()];
+  document.getElementById("clockDate").textContent = `${get("FullYear")}-${pad(get("Month")+1)}-${pad(get("Date"))}`;
+  document.getElementById("clockWeek").textContent = days[get("Day")];
 }
-updateClock();
 setInterval(updateClock, 1000);
 
 // Usage toggle (Today / Month)
@@ -806,7 +810,7 @@ function openStockDetail(s) {
   ctx.lineWidth = 3;
   ctx.beginPath();
   s.pts.forEach((v, i) => {
-    const x = 14 + (i / (s.pts.length - 1)) * (c.width - 28);
+    const x = 14 + (i / (Math.max(1, s.pts.length - 1))) * (c.width - 28);
     const y = c.height - 16 - ((v - min) / span) * (c.height - 32);
     if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
   });
@@ -867,6 +871,174 @@ document.querySelectorAll("[data-light]").forEach(btn => {
     document.documentElement.style.setProperty("--paper", btn.dataset.light);
   });
 });
+
+const el = id => document.getElementById(id);
+const put = (id, text) => { el(id).textContent = text; };
+const demoUsage = {...USAGE_DATA};
+const demoRows = [...mktTable.children];
+const demoIds = ["outTemp","outSub","agTag","agTitle","agMeta"];
+const demoValues = demoIds.map(id => el(id).textContent);
+const room = document.querySelectorAll(".env-section")[1];
+const roomLabels = [...room.querySelectorAll(".env-val,.env-sub")];
+const roomDemo = roomLabels.map(node => node.textContent);
+const cityLabel = el("btnWeatherRefresh").querySelector(".env-label");
+const demoCity = cityLabel.textContent;
+const demoBattery = el("sbBat").textContent;
+const bridgeBadge = el("pcSyncLine").nextElementSibling;
+const hosted = /^https?:$/.test(location.protocol);
+let generation = 0;
+let bridgeClock = null;
+let fallback = false;
+
+function restoreDemo() {
+  bridgeClock = null;
+  updateClock();
+  demoIds.forEach((id, i) => put(id, demoValues[i]));
+  roomLabels.forEach((node, i) => { node.textContent = roomDemo[i]; });
+  cityLabel.textContent = demoCity;
+  put("sbBat", demoBattery);
+  for (const key of ["ai", "wifi"]) {
+    document.querySelector(`[data-${key}].active`).dispatchEvent(new Event("click"));
+  }
+  el("cardAg").classList.remove("highlight");
+  Object.assign(USAGE_DATA, demoUsage);
+  renderUsage();
+  mktTable.replaceChildren(...demoRows);
+  homeQuoteNodes.forEach((node,i) => { node.textContent = homeQuoteDemo[i]; });
+  mktDetail.classList.remove("open");
+}
+
+function renderLive(s) {
+  const {clock, weather, indoor, device, ai_status, ai_usage, market} = s;
+  const localTime = Date.parse(`${clock.date}T${clock.time}Z`);
+  bridgeClock = {time:localTime, received:performance.now()};
+  updateClock();
+  cityLabel.textContent = "室外 · " + (weather.city_zh || weather.city);
+  put("outTemp", weather.temp_c == null ? "--°C" : `${weather.temp_c}°C ${weather.condition}`);
+  put("outSub", weather.low_c == null ? "天气暂无数据" :
+    `${weather.low_c}~${weather.high_c}° · 湿度 ${weather.humidity_pct}%${weather.stale ? " · 缓存" : ""}`);
+  roomLabels[0].textContent = indoor.temp_c == null ? "--°C" : `${indoor.temp_c}°C`;
+  roomLabels[1].textContent = indoor.humidity_pct == null ? "SHTC3 未连接" : `湿度 ${indoor.humidity_pct}%`;
+  put("sbBat", device.battery_pct == null ? "BAT --" : `BAT ${device.battery_pct}%`);
+
+  const active = a => ["RUNNING","WAIT_INPUT"].includes(a.state);
+  for (const [prefix, agent, card] of [["codex",ai_status.codex,"cardCodex"],["ag",ai_status.antigravity,"cardAg"]]) {
+    put(prefix + "Tag", agent.state.replace("_"," "));
+    put(prefix + "Title", agent.title || "暂无任务");
+    put(prefix + "Meta", agent.updated_at ? `更新于 ${Math.max(0,clock.unix-agent.updated_at)}s 前` : agent.source);
+    el(card).classList.toggle("highlight",active(agent));
+  }
+  const useAg = ai_status.antigravity.state === "WAIT_INPUT" ||
+    (!active(ai_status.codex) && ai_status.antigravity.state !== "IDLE");
+  const lead = useAg ? ai_status.antigravity : ai_status.codex;
+  put("sbAiPill", `${useAg ? "AG" : "CODEX"} ${lead.state.replace("_"," ")}`);
+  el("sbAiPill").classList.toggle("alert",active(lead));
+  put("homeAiState",lead.state.replace("_"," "));
+  put("homeAiDesc",lead.title || "暂无任务");
+
+  const count = Intl.NumberFormat("en",{notation:"compact",maximumFractionDigits:2});
+  const peak = Math.max(0,...ai_usage.week.map(d => d.tokens));
+  for (const mode of ["today","month"]) {
+    const u = ai_usage[mode];
+    USAGE_DATA[mode] = {
+      lbl:demoUsage[mode].lbl,tok:count.format(u.tokens)+" tok",cost:"$"+u.cost_usd.toFixed(2)+" USD",
+      cPct:u.codex_pct,aPct:u.antigravity_pct,
+      cTxt:`${u.codex_pct}% · ${count.format(u.codex_tokens)}`,
+      aTxt:`${u.antigravity_pct}% · ${count.format(u.antigravity_tokens)}`,
+      peak:"Peak "+count.format(peak),
+      bars:ai_usage.week.map(d => ({d:d.date.slice(5),v:peak ? d.tokens*100/peak : 0}))
+    };
+  }
+  renderUsage();
+
+  const price = v => v == null ? "--" : v.toFixed(2);
+  const quotes = market.map(q => ({
+    sym:q.symbol,name:q.stale ? "缓存 / 暂无" : q.source,price:price(q.price),
+    chg:q.change_pct == null ? "--" : (q.change_pct >= 0 ? "+" : "") + price(q.change_pct) + "%",
+    up:q.change_pct > 0,pts:q.points,high:q.points.length ? price(Math.max(...q.points)) : "--",
+    low:q.points.length ? price(Math.min(...q.points)) : "--",vol:"--"
+  }));
+  document.querySelectorAll("#jumpMarket .mono span, #jumpMarket span.mono").forEach((node,i) => {
+    node.textContent = quotes[i] ? `${quotes[i].sym} ${quotes[i].chg}` : "--";
+  });
+  mktTable.replaceChildren(...quotes.map(q => {
+    const row = document.createElement("div");
+    row.className = "mkt-row";
+    [q.sym,q.name,q.price,q.chg].forEach((value,i) => {
+      const cell = document.createElement("span");
+      cell.textContent = value;
+      if (i === 2) cell.style.textAlign = "right";
+      if (i === 3) cell.className = "mkt-chg" + (q.up ? " up" : "");
+      row.appendChild(cell);
+    });
+    row.addEventListener("click",() => openStockDetail(q));
+    return row;
+  }));
+  if (mktDetail.classList.contains("open")) {
+    const selected = quotes.find(q => q.sym === el("mdSym").textContent);
+    if (selected) openStockDetail(selected);
+    else mktDetail.classList.remove("open");
+  }
+}
+
+function connection(online) {
+  put("sbWifi",online ? "WiFi:OK" : "OFFLINE");
+  put("ntpTag",online ? "PC" : "LOCAL");
+  put("pcSyncLine",online ? `PC Bridge: ${location.host} · 2s 轮询` : "PC Bridge · 离线演示，等待重连");
+  bridgeBadge.textContent = online ? "OK" : "OFFLINE";
+}
+
+async function pollBridge(version) {
+  if (version !== generation) return;
+  const started = performance.now();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(),1800);
+  try {
+    const response = await fetch("/api/v1/snapshot",{cache:"no-store",signal:controller.signal});
+    if (!response.ok) throw new Error("Snapshot HTTP " + response.status);
+    const snapshot = await response.json();
+    if (version === generation) {
+      renderLive(snapshot);
+      fallback = false;
+      connection(true);
+    }
+  } catch {
+    if (version === generation) {
+      if (!fallback) restoreDemo();
+      fallback = true;
+      connection(false);
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (version === generation) {
+      setTimeout(() => pollBridge(version),Math.max(0,2000-(performance.now()-started)));
+    }
+  }
+}
+
+const homeQuoteNodes = [...document.querySelectorAll("#jumpMarket .mono span, #jumpMarket span.mono")];
+const homeQuoteDemo = homeQuoteNodes.map(node => node.textContent);
+function setBridgeMode(live) {
+  generation++;
+  fallback = false;
+  restoreDemo();
+  el("liveMode").classList.toggle("active",live);
+  el("demoMode").classList.toggle("active",!live);
+  document.querySelectorAll("[data-ai],[data-wifi]").forEach(btn => { btn.disabled = live; });
+  if (live) {
+    connection(false);
+    pollBridge(generation);
+  } else {
+    bridgeBadge.textContent = "DEMO";
+    put("pcSyncLine","PC Bridge · 离线演示");
+  }
+}
+
+el("liveMode").disabled = !hosted;
+el("liveMode").addEventListener("click",() => setBridgeMode(true));
+el("demoMode").addEventListener("click",() => setBridgeMode(false));
+setBridgeMode(hosted);
+
 </script>
 </body>
 </html>

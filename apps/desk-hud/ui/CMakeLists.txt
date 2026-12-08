@@ -1,0 +1,7 @@
+if(COMMAND idf_component_register)
+    idf_component_register(SRCS "desk_hud_ui.c" INCLUDE_DIRS "." REQUIRES lvgl)
+else()
+    add_library(desk_hud_ui STATIC desk_hud_ui.c)
+    target_include_directories(desk_hud_ui PUBLIC .)
+    target_link_libraries(desk_hud_ui PUBLIC lvgl)
+endif()

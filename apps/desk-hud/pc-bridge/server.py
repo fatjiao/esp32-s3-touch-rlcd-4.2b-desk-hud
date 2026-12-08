@@ -1,0 +1,150 @@
+"""Desk HUD LAN bridge."""
+
+import argparse
+import json
+import os
+import threading
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from collectors import ai_status, ai_usage, market, weather
+from collectors.remote import RemoteCache
+
+
+HERE = Path(__file__).resolve().parent
+PREVIEW = HERE.parent / "prototype" / "index.html"
+MAX_SNAPSHOT_BYTES = 4096
+
+
+def load_config(path):
+    config = json.loads((HERE / "config.example.json").read_text(encoding="utf-8"))
+    if path.exists():
+        config.update(json.loads(path.read_text(encoding="utf-8-sig")))
+    return config
+
+
+class Bridge:
+    def __init__(self, config):
+        self.usage_path = Path(os.path.expandvars(config["ccusage_out_dir"])).expanduser()
+        self.state_path = Path(os.path.expandvars(config["codex_state_db"])).expanduser()
+        self.weather = weather.weather_cache(ai_status.clip(config["city"], 32),
+                                             ai_status.clip(config["city_zh"], 32))
+        watchlist = list(dict.fromkeys(
+            ai_status.clip(s.strip().upper(), 12) for s in config["watchlist"] if s.strip()))
+        self.quotes = [market.quote_cache(s) for s in watchlist[:market.MAX_QUOTES]]
+        self.process = RemoteCache({"running": False}, lambda: {"running": ai_status.codex_running()}, 5)
+        self.overrides = {}
+        self.lock = threading.Lock()
+
+    def set_status(self, payload):
+        agent, status = ai_status.override(payload)
+        with self.lock:
+            if status is None:
+                self.overrides.pop(agent, None)
+            else:
+                self.overrides[agent] = status
+        return dict(agent=agent, status=status)
+
+    def snapshot(self):
+        now = datetime.now().astimezone()
+        status = {
+            "codex": ai_status.collect_codex(self.state_path, self.process.read()["running"], int(now.timestamp())),
+            "antigravity": ai_status.entry(),
+        }
+        with self.lock:
+            status.update(self.overrides)
+        return dict(
+            clock=dict(time=now.strftime("%H:%M:%S"), date=now.date().isoformat(),
+                       weekday=now.weekday(), unix=int(now.timestamp())),
+            weather=self.weather.read(),
+            indoor=dict(temp_c=None, humidity_pct=None),
+            device=dict(wifi_connected=None, battery_pct=None),
+            bridge_online=True,
+            ai_status=status,
+            ai_usage=ai_usage.collect(self.usage_path, now.date()),
+            market=[quote.read() for quote in self.quotes],
+        )
+
+    def health(self):
+        snap = self.snapshot()
+        return dict(status="ok", collectors=dict(
+            ai_usage=snap["ai_usage"]["source"],
+            ai_status={k: v["source"] for k, v in snap["ai_status"].items()},
+            weather={k: snap["weather"][k] for k in ("source", "stale")},
+            market=[{k: row[k] for k in ("symbol", "source", "stale")} for row in snap["market"]],
+        ))
+
+
+def encode_json(data):
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def make_server(config):
+    bridge = Bridge(config)
+
+    class Handler(BaseHTTPRequestHandler):
+        def respond(self, code, body, content_type="application/json; charset=utf-8"):
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            if path == "/api/v1/snapshot":
+                body = encode_json(bridge.snapshot())
+                if len(body) >= MAX_SNAPSHOT_BYTES:
+                    self.respond(500, b'{"error":"snapshot too large"}')
+                else:
+                    self.respond(200, body)
+            elif path == "/api/v1/health":
+                self.respond(200, encode_json(bridge.health()))
+            elif path == "/":
+                self.respond(200, PREVIEW.read_bytes(), "text/html; charset=utf-8")
+            else:
+                self.respond(404, b'{"error":"not found"}')
+
+        def do_POST(self):
+            if urlsplit(self.path).path != "/api/v1/ai-status":
+                self.respond(404, b'{"error":"not found"}')
+                return
+            if self.headers.get_content_type() != "application/json":
+                self.respond(415, b'{"error":"expected application/json"}')
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 2048:
+                    raise ValueError("invalid body length")
+                self.connection.settimeout(4)
+                result = bridge.set_status(json.loads(self.rfile.read(length)))
+            except (ValueError, OSError, RecursionError) as exc:
+                self.respond(400, encode_json({"error": str(exc)}))
+                return
+            self.respond(200, encode_json(result))
+
+    return ThreadingHTTPServer((config["host"], config["port"]), Handler)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=HERE / "config.json")
+    parser.add_argument("--host")
+    parser.add_argument("--port", type=int)
+    args = parser.parse_args()
+    config = load_config(args.config)
+    config.update({key: getattr(args, key) for key in ("host", "port") if getattr(args, key) is not None})
+    with make_server(config) as server:
+        host, port = server.server_address
+        print(f"Desk HUD listening on http://{host}:{port}/", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
