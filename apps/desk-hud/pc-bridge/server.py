@@ -32,8 +32,11 @@ class Bridge:
         self.weather = weather.weather_cache(ai_status.clip(config["city"], 32),
                                              ai_status.clip(config["city_zh"], 32))
         watchlist = list(dict.fromkeys(
-            ai_status.clip(s.strip().upper(), 12) for s in config["watchlist"] if s.strip()))
-        self.quotes = [market.quote_cache(s) for s in watchlist[:market.MAX_QUOTES]]
+            ai_status.clip(market.normalize_symbol(s), 12) for s in config["watchlist"] if s.strip()))
+        self.watchlist = watchlist[:market.MAX_QUOTES]
+        sina = [s for s in self.watchlist if s in market.SINA_SYMBOLS]
+        self.sina = market.sina_cache(sina) if sina else None
+        self.yahoo = {s: market.quote_cache(s) for s in self.watchlist if s not in market.SINA_SYMBOLS}
         self.process = RemoteCache({"running": False}, lambda: {"running": ai_status.codex_running()}, 5)
         self.overrides = {}
         self.lock = threading.Lock()
@@ -55,6 +58,10 @@ class Bridge:
         }
         with self.lock:
             status.update(self.overrides)
+        sina = self.sina.read() if self.sina else {"rows": {}, "stale": False}
+        quotes = {s: cache.read() for s, cache in self.yahoo.items()}
+        quotes.update({s: {**row, "stale": row["stale"] or sina["stale"]}
+                       for s, row in sina["rows"].items()})
         return dict(
             clock=dict(time=now.strftime("%H:%M:%S"), date=now.date().isoformat(),
                        weekday=now.weekday(), unix=int(now.timestamp())),
@@ -64,7 +71,7 @@ class Bridge:
             bridge_online=True,
             ai_status=status,
             ai_usage=ai_usage.collect(self.usage_path, now.date()),
-            market=[quote.read() for quote in self.quotes],
+            market=[quotes[s] for s in self.watchlist],
         )
 
     def health(self):
@@ -96,7 +103,13 @@ def make_server(config):
         def do_GET(self):
             path = urlsplit(self.path).path
             if path == "/api/v1/snapshot":
-                body = encode_json(bridge.snapshot())
+                snapshot = bridge.snapshot()
+                body = encode_json(snapshot)
+                if len(body) >= MAX_SNAPSHOT_BYTES:
+                    # Keep all quote rows and their newest points under the firmware byte limit.
+                    snapshot["market"] = [{**row, "points": row["points"][-4:]}
+                                          for row in snapshot["market"]]
+                    body = encode_json(snapshot)
                 if len(body) >= MAX_SNAPSHOT_BYTES:
                     self.respond(500, b'{"error":"snapshot too large"}')
                 else:

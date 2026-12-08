@@ -3,7 +3,7 @@
   "port": 8765,
   "city": "Shenzhen",
   "city_zh": "深圳",
-  "watchlist": ["NVDA", "NDX", "TSLA", "000300", "BTC"],
+  "watchlist": ["NQ", "ES", "BTC", "GC", "HSI", "IF", "IM"],
   "ccusage_out_dir": "C:\\Users\\jonyjiao\\.gemini\\antigravity\\scratch\\ccusage-sync\\out",
   "codex_state_db": "%USERPROFILE%\\.codex\\state_5.sqlite"
 }

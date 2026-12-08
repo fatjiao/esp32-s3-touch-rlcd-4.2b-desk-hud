@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define DESK_HUD_MARKET_MAX 6
+#define DESK_HUD_MARKET_MAX 8
 #define DESK_HUD_POINTS_MAX 20
 #define DESK_HUD_WEEK_DAYS 7
 

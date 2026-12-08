@@ -21,7 +21,8 @@ static struct {
     lv_obj_t *clock, *seconds, *date, *outdoor, *indoor, *home_ai, *home_market;
     lv_obj_t *cards[2], *ai_names[2], *ai_states[2], *titles[2], *updates[2], *bridge;
     lv_obj_t *period, *tokens, *cost, *shares[2], *fills[2], *bars[7], *days[7];
-    lv_obj_t *rows[6], *symbols[6], *prices[6], *changes[6];
+    lv_obj_t *rows[DESK_HUD_MARKET_MAX], *symbols[DESK_HUD_MARKET_MAX];
+    lv_obj_t *prices[DESK_HUD_MARKET_MAX], *changes[DESK_HUD_MARKET_MAX];
     lv_obj_t *overlay, *detail_title, *detail_price, *detail_range, *line;
     lv_point_precise_t points[DESK_HUD_POINTS_MAX];
     desk_hud_snapshot_t data;
@@ -128,11 +129,19 @@ static void render_home(void)
         lv_label_set_text_fmt(ui.indoor, "INDOOR SHTC3\n%.1f C\nRH %.0f%%",
                               d->indoor.temp_c, d->indoor.humidity_pct);
     } else lv_label_set_text(ui.indoor, "INDOOR SHTC3\n-- C\nRH --%");
-    const desk_hud_quote_t *first = &d->market[0];
-    if (d->market_count && first->valid) {
-        lv_label_set_text_fmt(ui.home_market, "WATCHLIST >\n%s %+.2f%%%s", first->symbol,
-                              first->change_pct, first->stale ? " *" : "");
-    } else lv_label_set_text(ui.home_market, "WATCHLIST >\nQuotes unavailable");
+    char ticker[80] = "";
+    size_t used = 0;
+    unsigned shown = 0;
+    for (unsigned pass = 0; pass < 2 && shown < 2; pass++) {
+        for (unsigned i = 0; i < d->market_count && i < DESK_HUD_MARKET_MAX && shown < 2; i++) {
+            const desk_hud_quote_t *q = &d->market[i];
+            if (!q->valid || q->stale != (pass == 1)) continue;
+            used += (size_t)snprintf(ticker + used, sizeof(ticker) - used, "%s%s %+.2f%%%s",
+                                     shown ? "\n" : "", q->symbol, q->change_pct, q->stale ? " *" : "");
+            shown++;
+        }
+    }
+    lv_label_set_text(ui.home_market, shown ? ticker : "WATCHLIST >\nQuotes unavailable");
 }
 
 static void render_ai(void)
@@ -227,9 +236,11 @@ static void render_detail(void)
 
 static void render_market(void)
 {
+    int pitch = ui.data.market_count == DESK_HUD_MARKET_MAX ? 29 : 31;
     for (unsigned i = 0; i < DESK_HUD_MARKET_MAX; i++) {
         const desk_hud_quote_t *q = &ui.data.market[i];
         hide(ui.rows[i], i >= ui.data.market_count);
+        lv_obj_set_y(ui.rows[i], 18 + (int)i * pitch);
         lv_label_set_text_fmt(ui.symbols[i], "%s%s", q->symbol, q->stale ? " *" : "");
         if (q->valid) {
             lv_label_set_text_fmt(ui.prices[i], "%.2f", q->price);
@@ -353,12 +364,12 @@ static void build_usage(lv_obj_t *tile)
 
 static void build_market(lv_obj_t *tile)
 {
-    label(tile, 10, 8, 380, "WATCHLIST   * STALE   TAP FOR INTRADAY");
+    label(tile, 10, 0, 380, "WATCHLIST   * STALE   TAP FOR INTRADAY");
     for (unsigned i = 0; i < DESK_HUD_MARKET_MAX; i++) {
-        lv_obj_t *row = ui.rows[i] = box(tile, 10, 32 + i * 35, 380, 31, 2);
-        ui.symbols[i] = label(row, 8, 6, 133, "");
-        ui.prices[i] = label(row, 141, 6, 121, "");
-        ui.changes[i] = label(row, 271, 5, 99, "");
+        lv_obj_t *row = ui.rows[i] = box(tile, 10, 18 + i * 29, 380, 27, 2);
+        ui.symbols[i] = label(row, 8, 4, 133, "");
+        ui.prices[i] = label(row, 141, 4, 121, "");
+        ui.changes[i] = label(row, 271, 3, 99, "");
         lv_obj_set_style_text_align(ui.changes[i], LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_bg_opa(ui.changes[i], LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(ui.changes[i], 1, 0);
