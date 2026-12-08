@@ -221,6 +221,12 @@ esp_err_t bsp_battery_init(void)
     return ESP_OK;
 }
 
+/* Borrowed for the lifetime of the app after successful startup initialization. */
+adc_oneshot_unit_handle_t bsp_battery_adc_handle(void)
+{
+    return battery_adc;
+}
+
 esp_err_t bsp_battery_get_info(bsp_battery_info_t *info)
 {
     if (!info) return ESP_ERR_INVALID_ARG;

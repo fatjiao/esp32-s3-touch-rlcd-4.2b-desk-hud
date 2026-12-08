@@ -7,6 +7,7 @@ typedef struct {
     desk_hud_ai_status_t ai_status;
     desk_hud_usage_t ai_usage;
     desk_hud_quote_t market[DESK_HUD_MARKET_MAX];
+    desk_hud_pc_stats_t pc;
     uint8_t market_count;
     bool online;
 } desk_hud_bridge_data_t;

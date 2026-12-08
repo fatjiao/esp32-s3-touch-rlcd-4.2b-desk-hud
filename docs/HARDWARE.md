@@ -67,6 +67,17 @@
 | `BSP_USER_BUTTON_IO` | `GPIO 18` | 低电平有效，内部上拉 |
 | `BSP_BATTERY_ADC_IO` | `GPIO 4` | `ADC1_CH3`，`VBAT = adc_mv * 3` |
 
+### 背面 2×8 扩展排针
+
+| GPIO | Desk HUD 支持模式 | 备注 |
+| --- | --- | --- |
+| 1 | LOW / HIGH / ADC / PWM | ADC1_CH0 |
+| 2 | LOW / HIGH / ADC / PWM | ADC1_CH1 |
+| 3 | LOW / HIGH / ADC / PWM | ADC1_CH2。GPIO 3 是启动绑带脚，复位时避免外部强拉 |
+| 17 | LOW / HIGH / PWM | R7 未贴，ADC2 与 Wi-Fi 冲突，禁用 ADC |
+
+上述引脚是 **3.3V 逻辑，不耐 5V**。固件启动后将四脚设为 LOW。接入外部模拟电压前先选择 ADC 并共地，切换回输出前先断开外部电压源。ADC1 与 GPIO 4 电池采样共用单元，扩展引脚使用独立通道和校准。PWM 为 1 kHz，占空比为 25%、50% 或 75%。
+
 ## 3. 官方框架与本机工具链基线（2026-12-08 巡检）
 
 - **官方 ESP-IDF 基线**：**ESP-IDF `v6.0.2`** + 官方组件 `esp32_s3_touch_rlcd_4_2b` + `esp_rlcd_st7305` + **LVGL `9.5.0`**（官方仓库 `examples/factory/` 包含完整出厂应用源码，含小智 AI / 天气 / 音乐 / 相册 / 传感器）。

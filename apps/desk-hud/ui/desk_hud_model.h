@@ -77,6 +77,27 @@ typedef struct {
 } desk_hud_quote_t;
 
 typedef struct {
+    float cpu_pct, mem_pct, mem_used_gb, mem_total_gb, disk_pct, disk_free_gb;
+    uint64_t uptime_min;
+    bool cpu_valid, mem_valid, disk_valid, uptime_valid;
+} desk_hud_pc_stats_t;
+
+#define DESK_HUD_EXT_IO_COUNT 4
+
+typedef enum {
+    DESK_HUD_IO_LOW, DESK_HUD_IO_HIGH, DESK_HUD_IO_ADC, DESK_HUD_IO_PWM
+} desk_hud_io_mode_t;
+
+typedef struct {
+    desk_hud_io_mode_t mode;
+    uint8_t pwm_duty_pct;
+    uint16_t adc_mv;
+    bool adc_valid;
+} desk_hud_ext_io_t;
+
+static const uint8_t desk_hud_ext_pins[DESK_HUD_EXT_IO_COUNT] = {1, 2, 3, 17};
+
+typedef struct {
     desk_hud_clock_t clock;
     desk_hud_weather_t weather;
     desk_hud_indoor_t indoor;
@@ -84,6 +105,8 @@ typedef struct {
     desk_hud_ai_status_t ai_status;
     desk_hud_usage_t ai_usage;
     desk_hud_quote_t market[DESK_HUD_MARKET_MAX];
+    desk_hud_pc_stats_t pc;
+    desk_hud_ext_io_t ext_io[DESK_HUD_EXT_IO_COUNT];
     uint8_t market_count;
     bool bridge_online;
 } desk_hud_snapshot_t;

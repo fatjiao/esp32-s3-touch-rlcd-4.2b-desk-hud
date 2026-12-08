@@ -4,12 +4,12 @@ import argparse
 import json
 import os
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from collectors import ai_status, ai_usage, market, weather
+from collectors import ai_status, ai_usage, market, pc_stats, weather
 from collectors.remote import RemoteCache
 
 
@@ -28,6 +28,8 @@ def load_config(path):
 class Bridge:
     def __init__(self, config):
         self.usage_path = Path(os.path.expandvars(config["ccusage_out_dir"])).expanduser()
+        self.usage_live = ai_usage.usage_cache(config.get("ccusage_exe"))
+        self.pc = pc_stats.PCStats()
         self.state_path = Path(os.path.expandvars(config["codex_state_db"])).expanduser()
         self.weather = weather.weather_cache(ai_status.clip(config["city"], 32),
                                              ai_status.clip(config["city_zh"], 32))
@@ -70,7 +72,9 @@ class Bridge:
             device=dict(wifi_connected=None, battery_pct=None),
             bridge_online=True,
             ai_status=status,
-            ai_usage=ai_usage.collect(self.usage_path, now.date()),
+            ai_usage=ai_usage.collect(self.usage_path, now.astimezone(
+                timezone(timedelta(hours=8))).date(), self.usage_live),
+            pc=self.pc.read(),
             market=[quotes[s] for s in self.watchlist],
         )
 

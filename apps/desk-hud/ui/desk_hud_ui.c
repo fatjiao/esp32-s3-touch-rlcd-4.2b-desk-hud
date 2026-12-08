@@ -12,18 +12,23 @@
 #endif
 #endif
 
-static const char *const pages[] = {"HOME", "AI LIVE", "USAGE", "MARKET"};
-static const char *const tabs[] = {"1 HOME", "2 AI", "3 USAGE", "4 MKT"};
+#define PAGE_COUNT 6
+
+static const char *const pages[] = {"HOME", "AI LIVE", "USAGE", "MARKET", "PC", "EXT IO"};
+static const char *const tabs[] = {"1 HM", "2 AI", "3 US", "4 MK", "5 PC", "6 IO"};
 static const char *const weekdays[] = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"};
 
 static struct {
-    lv_obj_t *root, *view, *tiles[4], *nav[4], *page_tag, *pill, *wifi, *battery;
+    lv_obj_t *root, *view, *tiles[PAGE_COUNT], *nav[PAGE_COUNT], *page_tag, *pill, *wifi, *battery;
     lv_obj_t *clock, *seconds, *date, *outdoor, *indoor, *home_ai, *home_market;
     lv_obj_t *cards[2], *ai_names[2], *ai_states[2], *titles[2], *updates[2], *bridge;
     lv_obj_t *period, *tokens, *cost, *shares[2], *fills[2], *bars[7], *days[7];
     lv_obj_t *rows[DESK_HUD_MARKET_MAX], *symbols[DESK_HUD_MARKET_MAX];
     lv_obj_t *prices[DESK_HUD_MARKET_MAX], *changes[DESK_HUD_MARKET_MAX];
     lv_obj_t *overlay, *detail_title, *detail_price, *detail_range, *line;
+    lv_obj_t *pc_value[3], *pc_fill[3], *uptime;
+    lv_obj_t *io_buttons[DESK_HUD_EXT_IO_COUNT][4], *io_readings[DESK_HUD_EXT_IO_COUNT];
+    desk_hud_ext_io_cb_t io_callback;
     lv_point_precise_t points[DESK_HUD_POINTS_MAX];
     desk_hud_snapshot_t data;
     uint8_t page, selected;
@@ -254,11 +259,69 @@ static void render_market(void)
     if (!lv_obj_has_flag(ui.overlay, LV_OBJ_FLAG_HIDDEN)) render_detail();
 }
 
+static void render_pc(void)
+{
+    const desk_hud_pc_stats_t *pc = &ui.data.pc;
+    const float values[] = {pc->cpu_pct, pc->mem_pct, pc->disk_pct};
+    const bool valid[] = {pc->cpu_valid, pc->mem_valid, pc->disk_valid};
+    for (unsigned i = 0; i < 3; i++) {
+        float pct = values[i] < 0 ? 0 : values[i] > 100 ? 100 : values[i];
+        lv_obj_set_width(ui.pc_fill[i], (int)(3.56f * pct + 0.5f));
+        hide(ui.pc_fill[i], !valid[i] || pct < 0.15f);
+        if (!valid[i]) lv_label_set_text(ui.pc_value[i], "--");
+    }
+    if (valid[0]) lv_label_set_text_fmt(ui.pc_value[0], "%.1f%%", pc->cpu_pct);
+    if (valid[1]) lv_label_set_text_fmt(ui.pc_value[1], "%.1f%%   %.1f/%.1f GB",
+                                       pc->mem_pct, pc->mem_used_gb, pc->mem_total_gb);
+    if (valid[2]) lv_label_set_text_fmt(ui.pc_value[2], "%.1f%%   %.1f GB free",
+                                       pc->disk_pct, pc->disk_free_gb);
+    if (pc->uptime_valid) {
+        lv_label_set_text_fmt(ui.uptime, "UPTIME   %" PRIu64 "h %02" PRIu64 "m",
+                              pc->uptime_min / 60, pc->uptime_min % 60);
+    } else lv_label_set_text(ui.uptime, "UPTIME   --");
+}
+
+static void render_io_row(unsigned row)
+{
+    const desk_hud_ext_io_t *io = &ui.data.ext_io[row];
+    for (unsigned mode = 0; mode < 4; mode++) {
+        invert(ui.io_buttons[row][mode], mode == io->mode);
+    }
+    lv_obj_t *reading = ui.io_readings[row];
+    switch (io->mode) {
+        case DESK_HUD_IO_HIGH: lv_label_set_text(reading, "3.3V"); break;
+        case DESK_HUD_IO_ADC:
+            if (io->adc_valid) lv_label_set_text_fmt(reading, "%u mV", (unsigned)io->adc_mv);
+            else lv_label_set_text(reading, "-- mV");
+            break;
+        case DESK_HUD_IO_PWM:
+            lv_label_set_text_fmt(reading, "%u%%", (unsigned)io->pwm_duty_pct);
+            break;
+        default: lv_label_set_text(reading, "0V"); break;
+    }
+}
+
+static void select_io(lv_event_t *event)
+{
+    uintptr_t index = (uintptr_t)lv_event_get_user_data(event);
+    unsigned row = index / 4;
+    desk_hud_io_mode_t mode = index % 4;
+    desk_hud_ext_io_t *io = &ui.data.ext_io[row];
+    if (mode == io->mode && mode != DESK_HUD_IO_PWM) return;
+    uint8_t duty = 0;
+    if (mode == DESK_HUD_IO_PWM) {
+        duty = io->mode == mode ? (io->pwm_duty_pct == 75 ? 25 : io->pwm_duty_pct + 25) : 50;
+    }
+    if (ui.io_callback) ui.io_callback(desk_hud_ext_pins[row], mode, duty);
+    *io = (desk_hud_ext_io_t){.mode = mode, .pwm_duty_pct = duty};
+    render_io_row(row);
+}
+
 static void page_marker(uint8_t page)
 {
     ui.page = page;
     lv_label_set_text(ui.page_tag, pages[page]);
-    for (unsigned i = 0; i < 4; i++) invert(ui.nav[i], i == page);
+    for (unsigned i = 0; i < PAGE_COUNT; i++) invert(ui.nav[i], i == page);
     hide(ui.overlay, true);
 }
 
@@ -266,7 +329,7 @@ static void tile_changed(lv_event_t *event)
 {
     (void)event;
     lv_obj_t *tile = lv_tileview_get_tile_active(ui.view);
-    for (uint8_t i = 0; i < 4; i++) {
+    for (uint8_t i = 0; i < PAGE_COUNT; i++) {
         if (tile == ui.tiles[i]) page_marker(i);
     }
 }
@@ -393,6 +456,41 @@ static void build_market(lv_obj_t *tile)
     hide(ui.overlay, true);
 }
 
+static void build_pc(lv_obj_t *tile)
+{
+    const char *names[] = {"CPU", "MEMORY", "C: DRIVE"};
+    for (unsigned i = 0; i < 3; i++) {
+        lv_obj_t *row = box(tile, 10, 8 + 60 * i, 380, 54, 2);
+        label(row, 9, 5, 105, names[i]);
+        ui.pc_value[i] = label(row, 114, 5, 255, "");
+        lv_obj_set_style_text_align(ui.pc_value[i], LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_t *track = box(row, 9, 27, 362, 19, 2);
+        ui.pc_fill[i] = box(track, 3, 3, 0, 13, 0);
+        invert(ui.pc_fill[i], true);
+    }
+    ui.uptime = label(box(tile, 10, 188, 380, 56, 2), 9, 19, 360, "");
+}
+
+static void build_io(lv_obj_t *tile)
+{
+    const char *modes[] = {"LOW", "HIGH", "ADC", "PWM"};
+    for (unsigned row = 0; row < DESK_HUD_EXT_IO_COUNT; row++) {
+        lv_obj_t *card = box(tile, 10, 8 + 60 * row, 380, 54, 2);
+        lv_obj_t *name = label(card, 7, 18, 48, "");
+        lv_label_set_text_fmt(name, "IO%u", (unsigned)desk_hud_ext_pins[row]);
+        for (unsigned mode = 0; mode < 4; mode++) {
+            bool disabled = desk_hud_ext_pins[row] == 17 && mode == DESK_HUD_IO_ADC;
+            lv_obj_t *button = box(card, 54 + 61 * mode, 8, 57, 38, 1);
+            lv_obj_t *caption = label(button, 1, 10, 55, disabled ? "NO ADC" : modes[mode]);
+            lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
+            ui.io_buttons[row][mode] = button;
+            if (!disabled) click(button, select_io, row * 4 + mode);
+        }
+        ui.io_readings[row] = label(card, 300, 18, 70, "");
+        lv_obj_set_style_text_align(ui.io_readings[row], LV_TEXT_ALIGN_RIGHT, 0);
+    }
+}
+
 static void root_deleted(lv_event_t *event)
 {
     (void)event;
@@ -423,8 +521,8 @@ void desk_hud_ui_init(lv_obj_t *parent)
     lv_obj_set_pos(ui.view, 0, 28);
     lv_obj_set_size(ui.view, 400, 250);
     lv_obj_set_scrollbar_mode(ui.view, LV_SCROLLBAR_MODE_OFF);
-    for (unsigned i = 0; i < 4; i++) {
-        lv_dir_t dirs = i == 0 ? LV_DIR_RIGHT : i == 3 ? LV_DIR_LEFT : LV_DIR_HOR;
+    for (unsigned i = 0; i < PAGE_COUNT; i++) {
+        lv_dir_t dirs = i == 0 ? LV_DIR_RIGHT : i == PAGE_COUNT - 1 ? LV_DIR_LEFT : LV_DIR_HOR;
         ui.tiles[i] = lv_tileview_add_tile(ui.view, i, 0, dirs);
         lv_obj_remove_style_all(ui.tiles[i]);
         lv_obj_remove_flag(ui.tiles[i], LV_OBJ_FLAG_SCROLLABLE);
@@ -433,14 +531,15 @@ void desk_hud_ui_init(lv_obj_t *parent)
     build_ai(ui.tiles[1]);
     build_usage(ui.tiles[2]);
     build_market(ui.tiles[3]);
+    build_pc(ui.tiles[4]);
+    build_io(ui.tiles[5]);
     box(ui.root, 0, 278, 400, 2, 1);
-    for (unsigned i = 0; i < 4; i++) {
-        ui.nav[i] = label(ui.root, 8 + 76 * i, 281, 72, tabs[i]);
+    for (unsigned i = 0; i < PAGE_COUNT; i++) {
+        ui.nav[i] = label(ui.root, 2 + 66 * i, 281, 64, tabs[i]);
         lv_obj_set_style_bg_opa(ui.nav[i], LV_OPA_COVER, 0);
         lv_obj_set_style_text_align(ui.nav[i], LV_TEXT_ALIGN_CENTER, 0);
         click(ui.nav[i], jump, i);
     }
-    label(ui.root, 319, 281, 72, "< SWIPE >");
     lv_obj_add_event_cb(ui.view, tile_changed, LV_EVENT_VALUE_CHANGED, NULL);
     desk_hud_ui_set_page(0);
     desk_hud_ui_update(&ui.data);
@@ -459,11 +558,13 @@ void desk_hud_ui_update(const desk_hud_snapshot_t *data)
     render_ai();
     render_usage();
     render_market();
+    render_pc();
+    for (unsigned i = 0; i < DESK_HUD_EXT_IO_COUNT; i++) render_io_row(i);
 }
 
 void desk_hud_ui_set_page(uint8_t page)
 {
-    if (!ui.root || page >= 4) return;
+    if (!ui.root || page >= PAGE_COUNT) return;
     lv_obj_update_layout(ui.view);
     lv_tileview_set_tile_by_index(ui.view, page, 0, LV_ANIM_OFF);
     page_marker(page);
@@ -471,10 +572,15 @@ void desk_hud_ui_set_page(uint8_t page)
 
 void desk_hud_ui_next_page(void)
 {
-    desk_hud_ui_set_page((ui.page + 1) % 4);
+    desk_hud_ui_set_page((ui.page + 1) % PAGE_COUNT);
 }
 
 uint8_t desk_hud_ui_get_page(void)
 {
     return ui.page;
+}
+
+void desk_hud_ui_set_ext_io_cb(desk_hud_ext_io_cb_t callback)
+{
+    ui.io_callback = callback;
 }

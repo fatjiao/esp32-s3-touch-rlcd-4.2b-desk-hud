@@ -267,6 +267,8 @@
     gap: 8px;
   }
   .mini-pill {
+    min-width: 0;
+    overflow: hidden;
     border: 2px solid var(--ink);
     padding: 3px 6px;
     display: flex;
@@ -346,6 +348,26 @@
     min-height: 3px;
   }
   .spark-day { font-size: 9px; font-weight: 700; }
+
+  .stats-page { gap: 6px; }
+  .stats-row { border: 2px solid #000; padding: 4px 8px; min-height: 51px; color: #000; }
+  .stats-row.uptime { display: flex; align-items: center; gap: 12px; font-weight: 700; }
+  .pc-track { height: 19px; border: 2px solid #000; padding: 1px; margin-top: 4px; }
+  .pc-track > div { height: 100%; width: 0; background: #000; }
+  .io-page { gap: 3px; }
+  .io-note { font-size: 11px; font-weight: 700; }
+  #ioRows { display: grid; gap: 5px; }
+  .io-row {
+    display: grid; grid-template-columns: 45px repeat(4, minmax(0, 1fr)) 64px;
+    align-items: center; gap: 4px; padding: 4px; min-height: 49px; border: 2px solid #000;
+  }
+  .io-row button {
+    height: 34px; border: 1px solid #000; background: transparent; color: #000;
+    font: inherit; font-size: 11px; font-weight: 700; padding: 0; cursor: pointer;
+  }
+  .io-row button[aria-pressed="true"] { background: #000; color: #fff; }
+  .io-row button:disabled { cursor: default; }
+  .io-row output { text-align: right; white-space: nowrap; font-size: 11px; }
 
   /* Page 3: Market */
   .market-page { padding-block: 0; gap: 0; }
@@ -471,7 +493,7 @@
         </div>
       </div>
 
-      <!-- 4 Swipeable Pages (250px) -->
+      <!-- 6 Swipeable Pages (250px) -->
       <div class="pages-viewport" id="viewport">
         <div class="pages-track" id="track">
 
@@ -547,7 +569,7 @@
             </div>
 
             <div class="box row" style="padding:4px 8px;font-size:11px;font-weight:700;">
-              <span id="pcSyncLine">PC Bridge: 192.168.1.28:8765 · 2s 轮询</span>
+              <span id="pcSyncLine">PC Bridge: 192.168.1.28:8765 · 1s 轮询</span>
               <span class="mono">OK</span>
             </div>
           </div>
@@ -593,6 +615,17 @@
             <div class="mkt-table" id="mktTable"></div>
           </div>
 
+          <div class="page stats-page">
+            <div class="stats-row"><div class="row"><b>CPU</b><span id="pcCpu" class="mono"></span></div><div class="pc-track"><div id="pcCpuBar"></div></div></div>
+            <div class="stats-row"><div class="row"><b>内存</b><span id="pcMem" class="mono"></span></div><div class="pc-track"><div id="pcMemBar"></div></div></div>
+            <div class="stats-row"><div class="row"><b>C 盘</b><span id="pcDisk" class="mono"></span></div><div class="pc-track"><div id="pcDiskBar"></div></div></div>
+            <div class="stats-row uptime">开机时长 <span id="pcUptime" class="mono"></span></div>
+          </div>
+
+          <div class="page io-page">
+            <span class="io-note">3.3V · IO 操作预览</span>
+            <div id="ioRows"></div>
+          </div>
         </div>
       </div>
 
@@ -619,11 +652,12 @@
       <div class="nav-bar">
         <div class="nav-tabs" id="navTabs">
           <span class="nav-tab active" data-idx="0">1 时钟</span>
-          <span class="nav-tab" data-idx="1">2 AI状态</span>
+          <span class="nav-tab" data-idx="1">2 AI</span>
           <span class="nav-tab" data-idx="2">3 用量</span>
-          <span class="nav-tab" data-idx="3">4 行情</span>
+          <span class="nav-tab" data-idx="3">4 期货</span>
+          <span class="nav-tab" data-idx="4">5 电脑</span>
+          <span class="nav-tab" data-idx="5">6 IO</span>
         </div>
-        <span class="nav-hint">◀ 滑动切页 ▶</span>
       </div>
     </div>
   </div>
@@ -673,7 +707,8 @@
 </div>
 
 <script>
-const PAGE_NAMES = ["HOME", "AI LIVE", "USAGE", "MARKET"];
+const PAGE_NAMES = ["HOME", "AI LIVE", "USAGE", "MARKET", "PC", "EXT IO"];
+const POLL_INTERVAL_MS = 1000;
 let currentPage = 0;
 let usageMode = "today";
 let wifiOnline = true;
@@ -684,7 +719,7 @@ const navTabs = Array.from(document.querySelectorAll(".nav-tab"));
 const mktDetail = document.getElementById("mktDetail");
 
 function goPage(idx) {
-  currentPage = (idx + 4) % 4;
+  currentPage = (idx + PAGE_NAMES.length) % PAGE_NAMES.length;
   mktDetail.classList.remove("open");
   track.style.transform = `translateX(${-currentPage * 400}px)`;
   sbPage.textContent = PAGE_NAMES[currentPage];
@@ -706,7 +741,7 @@ rlcd.addEventListener("pointerup", e => {
   const dx = e.clientX - dragStartX;
   dragStartX = null;
   if (Math.abs(dx) > 40) {
-    if (dx < 0 && currentPage < 3) goPage(currentPage + 1);
+    if (dx < 0 && currentPage < PAGE_NAMES.length - 1) goPage(currentPage + 1);
     if (dx > 0 && currentPage > 0) goPage(currentPage - 1);
   }
 });
@@ -887,7 +922,7 @@ document.querySelectorAll("[data-wifi]").forEach(btn => {
     document.getElementById("sbWifi").textContent = wifiOnline ? "WiFi:OK" : "OFFLINE";
     document.getElementById("ntpTag").textContent = wifiOnline ? "NTP" : "RTC";
     document.getElementById("pcSyncLine").textContent = wifiOnline
-      ? "PC Bridge: 192.168.1.28:8765 · 2s 轮询"
+      ? "PC Bridge: 192.168.1.28:8765 · 1s 轮询"
       : "PC 离线：已保留本地 RTC 时钟与 SHTC3 温湿度";
   });
 });
@@ -918,7 +953,63 @@ let generation = 0;
 let bridgeClock = null;
 let fallback = false;
 
+const demoPc = {cpu_pct: 27.5, mem_pct: 60, mem_used_gb: 19.2, mem_total_gb: 32,
+  disk_pct: 72.4, disk_free_gb: 138, uptime_min: 515};
+
+function renderPc(pc = {}) {
+  const metric = (id, pct, detail = "") => {
+    put(id, pct == null ? "--" : pct.toFixed(1) + "%" + detail);
+    el(id + "Bar").style.width = Math.max(0, Math.min(100, pct ?? 0)) + "%";
+  };
+  const gb = value => value.toFixed(1);
+  metric("pcCpu", pc.cpu_pct);
+  metric("pcMem", pc.mem_pct, pc.mem_used_gb != null && pc.mem_total_gb != null ?
+    "   " + gb(pc.mem_used_gb) + "/" + gb(pc.mem_total_gb) + " GB" : "");
+  metric("pcDisk", pc.disk_pct, pc.disk_free_gb != null ? "   " + gb(pc.disk_free_gb) + " GB free" : "");
+  const uptime = pc.uptime_min;
+  put("pcUptime", uptime == null ? "--" :
+    Math.floor(uptime / 60) + "h " + String(uptime % 60).padStart(2, "0") + "m");
+}
+
+const ioModes = ["LOW", "HIGH", "ADC", "PWM"];
+const ext_io = [1, 2, 3, 17].map(gpio => ({gpio, mode: "LOW", pwm_duty_pct: 0, adc_mv: null}));
+for (const io of ext_io) {
+  const row = document.createElement("div");
+  row.className = "io-row mono";
+  const pin = document.createElement("b");
+  pin.textContent = "IO" + io.gpio;
+  row.append(pin);
+  const reading = document.createElement("output");
+  const buttons = ioModes.map(mode => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.disabled = mode === "ADC" && io.gpio === 17;
+    button.textContent = button.disabled ? "NO ADC" : mode;
+    button.addEventListener("click", () => {
+      if (mode === "PWM") {
+        io.pwm_duty_pct = io.mode === mode ? (io.pwm_duty_pct === 75 ? 25 : io.pwm_duty_pct + 25) : 50;
+      } else {
+        io.pwm_duty_pct = 0;
+      }
+      io.mode = mode;
+      render();
+    });
+    row.append(button);
+    return button;
+  });
+  function render() {
+    buttons.forEach((button, index) => button.setAttribute("aria-pressed", ioModes[index] === io.mode));
+    reading.textContent = {LOW: "0V", HIGH: "3.3V", ADC: (io.adc_mv ?? "--") + " mV",
+      PWM: io.pwm_duty_pct + "%"}[io.mode];
+  }
+  row.append(reading);
+  el("ioRows").append(row);
+  render();
+}
+renderPc(demoPc);
+
 function restoreDemo() {
+  renderPc(demoPc);
   bridgeClock = null;
   updateClock();
   demoIds.forEach((id, i) => put(id, demoValues[i]));
@@ -937,7 +1028,8 @@ function restoreDemo() {
 }
 
 function renderLive(s) {
-  const {clock, weather, indoor, device, ai_status, ai_usage, market} = s;
+  const {clock, weather, indoor, device, ai_status, ai_usage, market, pc} = s;
+  renderPc(pc);
   const localTime = Date.parse(`${clock.date}T${clock.time}Z`);
   bridgeClock = {time:localTime, received:performance.now()};
   updateClock();
@@ -1001,9 +1093,10 @@ function renderLive(s) {
 }
 
 function connection(online) {
+  if (!online) renderPc();
   put("sbWifi",online ? "WiFi:OK" : "OFFLINE");
   put("ntpTag",online ? "PC" : "LOCAL");
-  put("pcSyncLine",online ? `PC Bridge: ${location.host} · 2s 轮询` : "PC Bridge · 离线演示，等待重连");
+  put("pcSyncLine",online ? `PC Bridge: ${location.host} · 1s 轮询` : "PC Bridge · 离线演示，等待重连");
   bridgeBadge.textContent = online ? "OK" : "OFFLINE";
 }
 
@@ -1030,7 +1123,7 @@ async function pollBridge(version) {
   } finally {
     clearTimeout(timeout);
     if (version === generation) {
-      setTimeout(() => pollBridge(version),Math.max(0,2000-(performance.now()-started)));
+      setTimeout(() => pollBridge(version),Math.max(0,POLL_INTERVAL_MS-(performance.now()-started)));
     }
   }
 }

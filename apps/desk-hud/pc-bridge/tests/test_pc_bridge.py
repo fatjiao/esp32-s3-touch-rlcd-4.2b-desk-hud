@@ -1,4 +1,6 @@
 import json
+import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -13,7 +15,7 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import server
-from collectors import ai_usage, market
+from collectors import ai_status, ai_usage, market, pc_stats
 
 
 def sina_fields(symbol, price):
@@ -99,9 +101,10 @@ class BridgeTests(unittest.TestCase):
         self.assertLess(len(body), 4096)
         snapshot = json.loads(body.decode("utf-8"))
         self.assertEqual(set(snapshot), {
-            "clock", "weather", "indoor", "device", "bridge_online", "ai_status", "ai_usage", "market",
+            "clock", "weather", "indoor", "device", "bridge_online", "ai_status", "ai_usage", "market", "pc",
         })
         self.assertRegex(snapshot["clock"]["time"], r"^\d{2}:\d{2}:\d{2}$")
+        self.assertEqual(set(snapshot["pc"]), set(pc_stats.FIELDS))
         self.assertEqual(set(snapshot["ai_status"]), {"codex", "antigravity"})
         self.assertEqual(len(snapshot["ai_usage"]["week"]), 7)
         self.assertIsNone(snapshot["weather"]["temp_c"])
@@ -134,9 +137,13 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(request.full_url, "https://hq.sinajs.cn/list="
                              "hf_NQ,hf_ES,hf_BTC,hf_GC,hf_HSI,nf_IF0,nf_IM0")
             self.assertEqual(request.get_header("Referer"), "https://finance.sina.com.cn")
-            body = self.get("/api/v1/snapshot")
+            pc = dict(cpu_pct=42.3, mem_pct=68.2, mem_used_gb=21.8, mem_total_gb=32.0,
+                      disk_pct=85.6, disk_free_gb=146.0, uptime_min=123456)
+            with patch.object(pc_stats.PCStats, "read", return_value=pc):
+                body = self.get("/api/v1/snapshot")
+            self.assertEqual(json.loads(body)["pc"], pc)
             self.assertLess(len(body), 4096)
-            print(f"\n7 futures with full rolling history: {len(body)} bytes", flush=True)
+            print(f"\n7 futures with full rolling history + PC stats: {len(body)} bytes", flush=True)
             rows = json.loads(body)["market"]
             self.assertEqual([q["symbol"] for q in rows], expected)
             for q in rows:
@@ -180,3 +187,83 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(usage["month"]["cost_usd"], 0.25)
         self.assertEqual(usage["source"]["codex"]["monthly"], "daily")
         self.assertEqual(usage["source"]["antigravity"]["daily"], "missing")
+
+
+class CollectorTests(unittest.TestCase):
+    def test_codex_index_and_clean_sqlite_fallback(self):
+        now = int(datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc).timestamp())
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "state_5.sqlite"
+            with sqlite3.connect(db) as connection:
+                connection.execute("CREATE TABLE threads (title TEXT, updated_at INTEGER)")
+                connection.execute("INSERT INTO threads VALUES (?, ?)", ("## **SQLite\n title**", now))
+            connection.close()
+            index = db.with_name("session_index.jsonl")
+            rows = [
+                dict(thread_name="**`Indexed\n title`**", updated_at="2026-12-08T00:00:00Z"),
+                dict(thread_name="Older", updated_at="2026-12-07T23:00:00Z"),
+            ]
+            index.write_text("\n".join(map(json.dumps, rows)) + "\nbroken", encoding="utf-8")
+            actual = ai_status.collect_codex(db, True, now)
+            self.assertEqual((actual["title"], actual["source"], actual["state"]),
+                             ("Indexed title", "index", "RUNNING"))
+            index.unlink()
+            self.assertEqual(ai_status.collect_codex(db, True, now)["title"], "SQLite title")
+        self.assertLessEqual(len(ai_status.clean_title("# " + "\u4e2d" * 80).encode("utf-8")), 120)
+
+    def test_ccusage_live_refresh_and_export_fallback(self):
+        today = date(2026, 12, 8)
+        caches = ai_usage.usage_cache("ccusage.exe")
+        daily = caches["codex", "daily"]
+        self.assertEqual(daily._ttl, 60)
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            (directory / "raw_codex_daily.json").write_text(
+                '{"daily":[{"date":"2026-12-08","totalTokens":3}]}', encoding="utf-8")
+            with patch("collectors.ai_usage.subprocess.run") as run:
+                run.return_value.stdout = b'{"daily":[{"date":"2026-12-08","totalTokens":42}]}'
+                for cache in caches.values():
+                    cache._refresh()
+                self.assertEqual(ai_usage.collect(directory, today, caches)["today"]["tokens"], 84)
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(commands, [
+                    ["ccusage.exe", agent, period, "--json", "-z", "Asia/Shanghai"] +
+                    (["--speed", "auto"] if agent == "codex" else [])
+                    for agent in ("codex", "antigravity") for period in ("daily", "monthly")
+                ])
+                run.side_effect = subprocess.TimeoutExpired("ccusage.exe", 45)
+                daily._refresh()
+                caches["antigravity", "daily"]._refresh()
+                self.assertEqual(ai_usage.collect(directory, today, caches)["today"]["tokens"], 3)
+
+    def test_windows_pc_counters(self):
+        class FakeAPI:
+            count = 0
+
+            def GetSystemTimes(self, idle, kernel, user):
+                self.count += 1
+                for ptr, ticks in [(idle, 125), (kernel, 150), (user, 50)]:
+                    ptr._obj.dwLowDateTime = ticks * self.count
+                return 1
+
+            def GlobalMemoryStatusEx(self, status):
+                status._obj.total_phys = 32 * pc_stats.GB
+                status._obj.avail_phys = 12 * pc_stats.GB
+                return 1
+
+            def GetTickCount64(self):
+                return 3_660_999
+
+        pc = pc_stats.PCStats()
+        pc._api = FakeAPI()
+        with patch.object(pc_stats.time, "monotonic", side_effect=[1, 1.5, 2]), \
+                patch.object(pc_stats.shutil, "disk_usage",
+                             return_value=pc_stats.shutil._ntuple_diskusage(
+                                 100 * pc_stats.GB, 25 * pc_stats.GB, 75 * pc_stats.GB)) as disk:
+            first = pc.read()
+            self.assertIsNone(first["cpu_pct"])
+            self.assertEqual(pc.read(), first)
+            self.assertEqual(pc.read(), dict(cpu_pct=37.5, mem_pct=62.5, mem_used_gb=20.0,
+                                            mem_total_gb=32.0, disk_pct=25.0, disk_free_gb=75.0,
+                                            uptime_min=61))
+            self.assertEqual(disk.call_count, 2)

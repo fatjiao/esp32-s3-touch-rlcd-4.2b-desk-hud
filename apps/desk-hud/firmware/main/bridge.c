@@ -142,6 +142,19 @@ static void read_quote(const cJSON *data, desk_hud_quote_t *out)
     }
 }
 
+static void read_pc(const cJSON *data, desk_hud_pc_stats_t *out)
+{
+    out->cpu_valid = read_float(FIELD(data, "cpu_pct"), &out->cpu_pct);
+    out->mem_valid = read_float(FIELD(data, "mem_pct"), &out->mem_pct) &&
+        read_float(FIELD(data, "mem_used_gb"), &out->mem_used_gb) &&
+        read_float(FIELD(data, "mem_total_gb"), &out->mem_total_gb);
+    out->disk_valid = read_float(FIELD(data, "disk_pct"), &out->disk_pct) &&
+        read_float(FIELD(data, "disk_free_gb"), &out->disk_free_gb);
+    const cJSON *uptime = FIELD(data, "uptime_min");
+    out->uptime_valid = cJSON_IsNumber(uptime) && uptime->valuedouble >= 0;
+    out->uptime_min = count(uptime);
+}
+
 bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out)
 {
     cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
@@ -160,6 +173,7 @@ bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out)
         read_agent(FIELD(status, "codex"), &out->ai_status.codex);
         read_agent(FIELD(status, "antigravity"), &out->ai_status.antigravity);
         read_usage(usage, &out->ai_usage);
+        read_pc(FIELD(root, "pc"), &out->pc);
 
         const cJSON *quote = NULL;
         cJSON_ArrayForEach(quote, market) {

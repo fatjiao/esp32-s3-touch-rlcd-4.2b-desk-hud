@@ -1,5 +1,6 @@
 #pragma once
 
+#include "esp_adc/adc_oneshot.h"
 #include "sdkconfig.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -114,6 +115,8 @@ typedef struct {
  * Returns INVALID_STATE before first result, TIMEOUT if >15 s old.
  * No reliable battery-presence or charging detection is provided. */
 esp_err_t bsp_battery_init(void);
+/* Borrow ADC1 after bsp_battery_init succeeds. The BSP owns the handle. */
+adc_oneshot_unit_handle_t bsp_battery_adc_handle(void);
 esp_err_t bsp_battery_get_info(bsp_battery_info_t *info);
 
 /**************************************************************************************************

@@ -6,6 +6,7 @@
 #include "desk_hud_ui.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "ext_io.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "network.h"
@@ -89,6 +90,7 @@ static void update_bridge(desk_hud_snapshot_t *state)
         remote = (desk_hud_bridge_data_t){0};
     }
     state->weather = remote.weather;
+    state->pc = remote.online ? remote.pc : (desk_hud_pc_stats_t){0};
     state->ai_status = remote.ai_status;
     state->ai_usage = remote.ai_usage;
     memcpy(state->market, remote.market, sizeof(state->market));
@@ -98,10 +100,9 @@ static void update_bridge(desk_hud_snapshot_t *state)
 
 static void local_task(void *arg)
 {
-    (void)arg;
+    bool battery_ready = arg != NULL;
     bool rtc_ready = check_peripheral("RTC init", pcf_init());
     bool sht_ready = check_peripheral("SHTC3 init", shtc3_init());
-    bool battery_ready = check_peripheral("Battery init", bsp_battery_init());
     bool button_ready = check_peripheral("USER init", bsp_user_button_init());
 
     static desk_hud_snapshot_t state = {.device.wifi_valid = true};
@@ -147,6 +148,7 @@ static void local_task(void *arg)
         uint32_t presses = button_ready ? bsp_user_button_get_press_count() : 0;
         if ((redraw || presses != handled_presses) && bsp_display_lock(50)) {
             if (redraw) {
+                desk_hud_ext_io_sample(state.ext_io);
                 desk_hud_ui_update(&state);
                 redraw = false;
             }
@@ -165,6 +167,10 @@ void app_main(void)
     setenv("TZ", CONFIG_DESK_HUD_TZ, 1);
     tzset();
 
+    desk_hud_ext_io_init();
+    static bool battery_ready;
+    battery_ready = check_peripheral("Battery init", bsp_battery_init());
+
     if (!check_peripheral("I2C init", bsp_i2c_init()) || !bsp_display_start()) {
         ESP_LOGE(TAG, "Display and touch initialization failed");
         return;
@@ -174,10 +180,11 @@ void app_main(void)
         return;
     }
     desk_hud_ui_init(lv_screen_active());
+    desk_hud_ui_set_ext_io_cb(desk_hud_ext_io_set);
     bsp_display_unlock();
 
     check_peripheral("Network start", desk_hud_network_start());
-    if (xTaskCreate(local_task, "hud_local", 5120, NULL, 4, NULL) != pdPASS) {
+    if (xTaskCreate(local_task, "hud_local", 5120, battery_ready ? &battery_ready : NULL, 4, NULL) != pdPASS) {
         ESP_LOGE(TAG, "Could not start local sensor task");
     }
 }

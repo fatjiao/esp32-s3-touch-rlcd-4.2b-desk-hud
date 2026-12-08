@@ -16,8 +16,8 @@ config DESK_HUD_BRIDGE_URL
 
 config DESK_HUD_POLL_INTERVAL_MS
     int "PC Bridge poll interval (ms)"
-    range 250 3600000
-    default 2000
+    range 500 60000
+    default 1000
 
 config DESK_HUD_TZ
     string "POSIX time zone"

@@ -1,5 +1,11 @@
 import json
+import os
+import shutil
+import subprocess
 from datetime import timedelta
+from pathlib import Path
+
+from .remote import RemoteCache
 
 MAX_TOKENS = 10**15
 
@@ -16,10 +22,14 @@ def read_rows(path, period):
     try:
         with path.open(encoding="utf-8-sig") as file:
             doc = json.load(file)
-        rows = doc.get(period) if isinstance(doc, dict) else doc
-        if not isinstance(rows, list):
-            return None
+        return parse_rows(doc, period)
     except (OSError, ValueError):
+        return None
+
+
+def parse_rows(doc, period):
+    rows = doc.get(period) if isinstance(doc, dict) else doc
+    if not isinstance(rows, list):
         return None
     parsed = {}
     for row in rows:
@@ -43,12 +53,45 @@ def summarize(codex, ag):
                 codex_pct=share, antigravity_pct=100 - share if tokens else 0)
 
 
-def collect(folder, today):
+def usage_cache(configured=None):
+    def fetch(agent, period):
+        exe = configured and os.path.expandvars(os.path.expanduser(configured))
+        if not exe:
+            local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+            candidate = local / "Programs" / "ccusage" / "ccusage.exe"
+            try:
+                exe = str(candidate) if candidate.is_file() else None
+            except OSError:
+                pass
+            exe = exe or shutil.which("ccusage.exe")
+        if not exe:
+            return {"rows": None}
+        args = [exe, agent, period, "--json", "-z", "Asia/Shanghai"]
+        if agent == "codex":
+            args += ["--speed", "auto"]
+        try:
+            result = subprocess.run(args, check=True, capture_output=True, timeout=45,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            rows = parse_rows(json.loads(result.stdout.decode("utf-8-sig")), period)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            rows = None
+        return {"rows": rows}
+
+    return {(agent, period): RemoteCache({"rows": None},
+                                         lambda a=agent, p=period: fetch(a, p), 60)
+            for agent in ("codex", "antigravity") for period in ("daily", "monthly")}
+
+
+def collect(folder, today, live=None):
     daily, monthly, source = {}, {}, {}
     month_key = today.isoformat()[:7]
     for short, name in (("codex", "codex"), ("ag", "antigravity")):
-        day_rows = read_rows(folder / f"raw_{short}_daily.json", "daily")
-        month_rows = read_rows(folder / f"raw_{short}_monthly.json", "monthly")
+        day_rows = live[name, "daily"].read()["rows"] if live else None
+        month_rows = live[name, "monthly"].read()["rows"] if live else None
+        if day_rows is None:
+            day_rows = read_rows(folder / f"raw_{short}_daily.json", "daily")
+        if month_rows is None:
+            month_rows = read_rows(folder / f"raw_{short}_monthly.json", "monthly")
         daily[name] = day_rows or {}
         source[name] = {"daily": "ccusage" if day_rows is not None else "missing",
                         "monthly": "ccusage" if month_rows is not None else "missing"}
