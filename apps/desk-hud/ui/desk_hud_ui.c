@@ -368,9 +368,12 @@ static void build_home(lv_obj_t *tile)
 {
     lv_obj_t *clock = box(tile, 10, 8, 222, 186, 2);
     label(clock, 8, 8, 196, "工作桌面提示台");
-    ui.clock = label(clock, 8, 64, 202, "");
+    ui.clock = label(clock, 8, 60, 152, "");
     lv_obj_set_style_text_font(ui.clock, DESK_HUD_FONT_CLOCK, 0);
-    ui.seconds = label(clock, 181, 111, 28, "");
+    ui.seconds = label(clock, 158, 92, 40, "");
+#if LV_FONT_MONTSERRAT_20
+    lv_obj_set_style_text_font(ui.seconds, &lv_font_montserrat_20, 0);
+#endif
     box(clock, 8, 150, 202, 2, 1);
     ui.date = label(clock, 8, 158, 202, "");
     lv_obj_t *env = box(tile, 240, 8, 150, 186, 2);
@@ -445,6 +448,7 @@ static void build_market(lv_obj_t *tile)
         click(row, open_quote, i);
     }
     ui.overlay = box(ui.root, 0, 28, 400, 250, 0);
+    lv_obj_set_style_text_font(ui.overlay, DESK_HUD_FONT_CN, 0);
     lv_obj_add_flag(ui.overlay, LV_OBJ_FLAG_CLICKABLE);
     ui.detail_title = label(ui.overlay, 10, 11, 380, "");
     ui.detail_price = label(ui.overlay, 10, 40, 380, "");
@@ -537,6 +541,7 @@ void desk_hud_ui_init(lv_obj_t *parent)
     ui.view = lv_tileview_create(ui.root);
     lv_obj_set_pos(ui.view, 0, 28);
     lv_obj_set_size(ui.view, 400, 250);
+    lv_obj_set_style_text_font(ui.view, DESK_HUD_FONT_CN, 0);
     lv_obj_set_style_bg_color(ui.view, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(ui.view, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(ui.view, 0, 0);
@@ -546,6 +551,7 @@ void desk_hud_ui_init(lv_obj_t *parent)
     for (unsigned i = 0; i < PAGE_COUNT; i++) {
         lv_dir_t dirs = i == 0 ? LV_DIR_RIGHT : i == PAGE_COUNT - 1 ? LV_DIR_LEFT : LV_DIR_HOR;
         ui.tiles[i] = lv_tileview_add_tile(ui.view, i, 0, dirs);
+        lv_obj_set_style_text_font(ui.tiles[i], DESK_HUD_FONT_CN, 0);
         lv_obj_set_style_bg_color(ui.tiles[i], lv_color_white(), 0);
         lv_obj_set_style_bg_opa(ui.tiles[i], LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(ui.tiles[i], 0, 0);
