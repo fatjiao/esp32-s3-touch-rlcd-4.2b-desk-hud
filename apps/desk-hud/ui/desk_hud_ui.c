@@ -476,12 +476,18 @@ static void build_io(lv_obj_t *tile)
     const char *modes[] = {"LOW", "HIGH", "ADC", "PWM"};
     for (unsigned row = 0; row < DESK_HUD_EXT_IO_COUNT; row++) {
         lv_obj_t *card = box(tile, 10, 8 + 60 * row, 380, 54, 2);
-        lv_obj_t *name = label(card, 7, 18, 48, "");
+        lv_obj_t *name = label(card, 7, 18, 46, "");
         lv_label_set_text_fmt(name, "IO%u", (unsigned)desk_hud_ext_pins[row]);
         for (unsigned mode = 0; mode < 4; mode++) {
             bool disabled = desk_hud_ext_pins[row] == 17 && mode == DESK_HUD_IO_ADC;
             lv_obj_t *button = box(card, 54 + 61 * mode, 8, 57, 38, 1);
-            lv_obj_t *caption = label(button, 1, 10, 55, disabled ? "NO ADC" : modes[mode]);
+            lv_obj_t *caption = label(button, 1, disabled ? 12 : 9, 55, disabled ? "NO ADC" : modes[mode]);
+#if LV_FONT_MONTSERRAT_16
+            if (!disabled) lv_obj_set_style_text_font(caption, &lv_font_montserrat_16, 0);
+#endif
+#if LV_FONT_MONTSERRAT_12
+            if (disabled) lv_obj_set_style_text_font(caption, &lv_font_montserrat_12, 0);
+#endif
             lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
             ui.io_buttons[row][mode] = button;
             if (!disabled) click(button, select_io, row * 4 + mode);
@@ -504,27 +510,50 @@ void desk_hud_ui_init(lv_obj_t *parent)
     ui.root = box(parent, 0, 0, 400, 300, 0);
     lv_obj_add_event_cb(ui.root, root_deleted, LV_EVENT_DELETE, NULL);
     lv_obj_set_style_text_font(ui.root, LV_FONT_DEFAULT, 0);
-    ui.page_tag = label(box(ui.root, 8, 4, 76, 20, 0), 4, 1, 72, "");
-    invert(lv_obj_get_parent(ui.page_tag), true);
+    lv_obj_t *tag_box = box(ui.root, 6, 3, 74, 20, 0);
+    invert(tag_box, true);
+    ui.page_tag = label(tag_box, 2, 1, 70, "");
+    lv_obj_set_style_text_align(ui.page_tag, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(ui.page_tag, lv_color_white(), 0);
-    ui.pill = label(ui.root, 91, 4, 178, "");
+#if LV_FONT_MONTSERRAT_16
+    lv_obj_set_style_text_font(ui.page_tag, &lv_font_montserrat_16, 0);
+#endif
+    ui.pill = label(ui.root, 84, 3, 160, "");
+    lv_obj_set_height(ui.pill, 20);
+    lv_label_set_long_mode(ui.pill, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_pad_hor(ui.pill, 4, 0);
+    lv_obj_set_style_pad_top(ui.pill, 2, 0);
     lv_obj_set_style_border_width(ui.pill, 1, 0);
     lv_obj_set_style_border_color(ui.pill, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(ui.pill, LV_OPA_COVER, 0);
     click(ui.pill, jump, 1);
-    ui.wifi = label(ui.root, 275, 5, 60, "");
-    ui.battery = label(ui.root, 335, 5, 65, "");
+    ui.wifi = label(ui.root, 248, 5, 76, "");
+    lv_obj_set_height(ui.wifi, 18);
+    lv_label_set_long_mode(ui.wifi, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(ui.wifi, LV_TEXT_ALIGN_RIGHT, 0);
+    ui.battery = label(ui.root, 326, 5, 68, "");
+    lv_obj_set_height(ui.battery, 18);
+    lv_label_set_long_mode(ui.battery, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(ui.battery, LV_TEXT_ALIGN_RIGHT, 0);
     box(ui.root, 0, 26, 400, 2, 1);
 
     ui.view = lv_tileview_create(ui.root);
-    lv_obj_remove_style_all(ui.view);
     lv_obj_set_pos(ui.view, 0, 28);
     lv_obj_set_size(ui.view, 400, 250);
+    lv_obj_set_style_bg_color(ui.view, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(ui.view, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(ui.view, 0, 0);
+    lv_obj_set_style_pad_all(ui.view, 0, 0);
+    lv_obj_set_style_radius(ui.view, 0, 0);
     lv_obj_set_scrollbar_mode(ui.view, LV_SCROLLBAR_MODE_OFF);
     for (unsigned i = 0; i < PAGE_COUNT; i++) {
         lv_dir_t dirs = i == 0 ? LV_DIR_RIGHT : i == PAGE_COUNT - 1 ? LV_DIR_LEFT : LV_DIR_HOR;
         ui.tiles[i] = lv_tileview_add_tile(ui.view, i, 0, dirs);
-        lv_obj_remove_style_all(ui.tiles[i]);
+        lv_obj_set_style_bg_color(ui.tiles[i], lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(ui.tiles[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(ui.tiles[i], 0, 0);
+        lv_obj_set_style_pad_all(ui.tiles[i], 0, 0);
+        lv_obj_set_style_radius(ui.tiles[i], 0, 0);
         lv_obj_remove_flag(ui.tiles[i], LV_OBJ_FLAG_SCROLLABLE);
     }
     build_home(ui.tiles[0]);
@@ -535,9 +564,14 @@ void desk_hud_ui_init(lv_obj_t *parent)
     build_io(ui.tiles[5]);
     box(ui.root, 0, 278, 400, 2, 1);
     for (unsigned i = 0; i < PAGE_COUNT; i++) {
-        ui.nav[i] = label(ui.root, 2 + 66 * i, 281, 64, tabs[i]);
+        ui.nav[i] = label(ui.root, 2 + 66 * i, 280, 64, tabs[i]);
+        lv_obj_set_height(ui.nav[i], 19);
+        lv_obj_set_style_pad_top(ui.nav[i], 1, 0);
         lv_obj_set_style_bg_opa(ui.nav[i], LV_OPA_COVER, 0);
         lv_obj_set_style_text_align(ui.nav[i], LV_TEXT_ALIGN_CENTER, 0);
+#if LV_FONT_MONTSERRAT_16
+        lv_obj_set_style_text_font(ui.nav[i], &lv_font_montserrat_16, 0);
+#endif
         click(ui.nav[i], jump, i);
     }
     lv_obj_add_event_cb(ui.view, tile_changed, LV_EVENT_VALUE_CHANGED, NULL);

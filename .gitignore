@@ -8,6 +8,7 @@ out/
 *.map
 *.o
 *.d
+sdkconfig
 sdkconfig.old
 managed_components/
 dependencies.lock
