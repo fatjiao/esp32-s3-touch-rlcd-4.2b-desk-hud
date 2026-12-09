@@ -595,23 +595,23 @@
   /* Page 6: iPhone media remote */
   .music-page {
     display: grid;
-    grid-template-rows: 132px 24px 38px;
-    gap: 17px;
-    padding: 12px 12px 10px;
+    grid-template-rows: 86px 92px 38px;
+    gap: 8px;
+    padding: 8px 12px 10px;
     background: #000;
     color: #fff;
   }
-  .music-top { display: grid; grid-template-columns: 132px 236px; gap: 8px; }
-  .music-card { border-radius: 14px; background: #fff; color: #000; }
+  .music-top { display: grid; grid-template-columns: 86px 282px; gap: 8px; }
+  .music-card { border-radius: 12px; background: #fff; color: #000; }
   .music-record-card, .music-record, .music-record-label { display: grid; place-items: center; }
   .music-record {
-    width: 108px;
-    height: 108px;
+    width: 68px;
+    height: 68px;
     position: relative;
     background: #000;
     border-radius: 50%;
   }
-  .music-record-label { width: 36px; height: 36px; background: #fff; border-radius: 50%; }
+  .music-record-label { width: 24px; height: 24px; background: #fff; border-radius: 50%; }
   .music-record-label::after { content: ""; width: 10px; height: 10px; background: #000; border-radius: 50%; }
   .music-record.playing::after {
     content: "";
@@ -622,15 +622,16 @@
     border-radius: 50%;
     transform: rotate(-25deg);
   }
-  .music-lyric-card { min-width: 0; padding: 8px 10px; }
+  .music-info-card { min-width: 0; padding: 8px 12px; }
   .music-title { font-size: 18px; line-height: 22px; }
   .music-artist { font-size: 12px; line-height: 16px; }
-  .music-lyrics { margin-top: 8px; text-align: center; }
+  .music-lyrics { padding: 7px 8px; display: grid; grid-template-rows: repeat(3, 21px); gap: 7px; text-align: center; }
   .music-title, .music-artist, .music-lyrics div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .music-lyrics div { padding: 0 6px; font-size: 14px; line-height: 22px; }
+  .music-title, .music-lyrics div { text-overflow: clip; }
+  .music-lyrics div { font-size: 14px; line-height: 21px; }
   .music-lyrics .current { background: #000; color: #fff; border-radius: 11px; font-weight: 700; }
-  .music-progress { display: grid; grid-template-columns: 270px 1fr; gap: 10px; align-items: center; }
-  .music-progress-bar {
+  .music-progress { display: grid; margin-top: 10px; grid-template-columns: 148px 1fr; gap: 10px; align-items: center; }
+  .music-progress-bar { background: #000;
     height: 10px;
     border: 1px solid #fff;
     border-radius: 5px;
@@ -884,19 +885,19 @@
               <div class="music-card music-record-card" aria-hidden="true">
                 <div class="music-record" id="musicRecord"><div class="music-record-label"></div></div>
               </div>
-              <div class="music-card music-lyric-card">
+              <div class="music-card music-info-card">
                 <div class="bold music-title" id="musicTitle"></div>
                 <div class="music-artist" id="musicArtist"></div>
-                <div class="music-lyrics" id="musicLyrics" aria-label="歌词">
-                  <div id="musicPrevious"></div>
-                  <div class="current" id="musicCurrent"></div>
-                  <div id="musicNext"></div>
+                <div class="music-progress">
+                  <div class="music-progress-bar" aria-hidden="true"><span id="musicProgress"></span></div>
+                  <div class="music-time mono" id="musicTime"></div>
                 </div>
               </div>
             </div>
-            <div class="music-progress">
-              <div class="music-progress-bar" aria-hidden="true"><span id="musicProgress"></span></div>
-              <div class="music-time mono" id="musicTime"></div>
+            <div class="music-card music-lyrics" id="musicLyrics" aria-label="歌词">
+              <div id="musicPrevious"></div>
+              <div class="current" id="musicCurrent"></div>
+              <div id="musicNext"></div>
             </div>
             <div class="music-controls" id="musicControls">
               <button type="button" class="screen-button" data-command="previous" aria-label="上一曲">|&lt;</button>
@@ -1035,7 +1036,7 @@ let usageMode = "today";
 let wifiOnline = true;
 
 const el = id => document.getElementById(id);
-const put = (id, text) => { el(id).textContent = text; };
+const put = (id, text) => { const node = el(id); if (node.textContent !== String(text)) node.textContent = text; };
 const track = document.getElementById("track");
 const sbPage = document.getElementById("sbPage");
 const navTabs = Array.from(document.querySelectorAll(".nav-tab"));
@@ -1593,6 +1594,27 @@ const musicTracks = [
   ]}
 ];
 let musicIndex = -1;
+function scrollMusicCaption(node) {
+  const text = node.textContent;
+  const span = document.createElement("span");
+  span.textContent = text;
+  span.style.display = "inline-block";
+  node.replaceChildren(span);
+  const overflow = span.offsetWidth - node.clientWidth;
+  if (overflow > 0 && node.clientWidth) {
+    span.animate([{transform: "translateX(0)", offset: 0.15},
+                  {transform: `translateX(-${overflow}px)`, offset: 0.85}],
+                 {duration: 1500 + overflow * 40, iterations: Infinity, direction: "alternate"});
+  }
+}
+for (const id of ["musicTitle", "musicPrevious", "musicCurrent", "musicNext"]) {
+  const node = document.getElementById(id);
+  const observer = new MutationObserver(() => {
+    if (!node.firstElementChild) scrollMusicCaption(node);
+  });
+  observer.observe(node, {childList: true});
+  new ResizeObserver(() => scrollMusicCaption(node)).observe(node);
+}
 let musicLines = [];
 let musicDuration = 14000;
 let musicStarted = null;

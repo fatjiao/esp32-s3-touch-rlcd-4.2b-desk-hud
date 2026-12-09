@@ -30,7 +30,7 @@ LV_FONT_DECLARE(desk_hud_font_cn_14);
 #define USAGE_SHARE_WIDTH 164
 #define USAGE_CHART_HEIGHT 64
 #define USAGE_CHART_BASELINE 91
-#define MUSIC_PROGRESS_WIDTH 266
+#define MUSIC_PROGRESS_WIDTH 148
 #define WIFI_ROW_HEIGHT 34
 
 typedef struct {
@@ -438,7 +438,8 @@ static void render_music(void)
     char time[sizeof(elapsed_text) + sizeof(duration_text) + 3];
     snprintf(time, sizeof(time), "%s / %s", elapsed_text, duration_text);
     set_text(ui.music_time, time);
-    int32_t fill = duration ? (int32_t)((double)elapsed / (double)duration * (MUSIC_PROGRESS_WIDTH - 4)) : 0;
+    const int32_t track_width = MUSIC_PROGRESS_WIDTH - 4;
+    int32_t fill = duration ? (int32_t)((double)elapsed / (double)duration * track_width) : 0;
     lv_obj_set_width(ui.music_progress, fill);
     hide(ui.music_progress, fill == 0);
 
@@ -1236,34 +1237,35 @@ static void music_command(lv_event_t *event)
 static void build_music(lv_obj_t *tile)
 {
     lv_obj_set_style_bg_color(tile, lv_color_black(), 0);
-    lv_obj_t *record_card = box(tile, 12, 12, 132, 132, 0);
-    lv_obj_set_style_radius(record_card, 14, 0);
-    lv_obj_t *record = box(record_card, 12, 12, 108, 108, 0);
+    lv_obj_t *record_card = box(tile, 12, 8, 86, 86, 0);
+    lv_obj_set_style_radius(record_card, 12, 0);
+    lv_obj_t *record = box(record_card, 9, 9, 68, 68, 0);
     lv_obj_set_style_radius(record, LV_RADIUS_CIRCLE, 0);
     invert(record, true);
-    lv_obj_t *record_label = box(record, 36, 36, 36, 36, 0);
+    lv_obj_t *record_label = box(record, 22, 22, 24, 24, 0);
     lv_obj_set_style_radius(record_label, LV_RADIUS_CIRCLE, 0);
-    lv_obj_t *spindle = box(record_label, 13, 13, 10, 10, 0);
+    lv_obj_t *spindle = box(record_label, 9, 9, 6, 6, 0);
     lv_obj_set_style_radius(spindle, LV_RADIUS_CIRCLE, 0);
     invert(spindle, true);
-    ui.music_needle = box(record, 73, 24, 15, 14, 0);
+    ui.music_needle = box(record, 43, 12, 15, 14, 0);
     lv_obj_set_style_bg_opa(ui.music_needle, LV_OPA_TRANSP, 0);
     box(ui.music_needle, 0, 0, 14, 2, 0);
     box(ui.music_needle, 0, 0, 2, 13, 0);
     hide(ui.music_needle, true);
 
-    lv_obj_t *lyric_card = box(tile, 152, 12, 236, 132, 0);
-    lv_obj_set_style_radius(lyric_card, 14, 0);
-    ui.music_title = label(lyric_card, 12, 8, 212, "暂无播放");
+    lv_obj_t *info = box(tile, 106, 8, 282, 86, 0);
+    lv_obj_set_style_radius(info, 12, 0);
+    ui.music_title = label(info, 12, 8, 258, "暂无播放");
+    lv_label_set_long_mode(ui.music_title, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_text_letter_space(ui.music_title, 1, 0);
-    ui.music_artist = label(lyric_card, 12, 28, 212, "—");
-    box(lyric_card, 12, 49, 212, 1, 0);
-    lv_obj_set_style_bg_color(lv_obj_get_child(lyric_card, -1), lv_color_black(), 0);
+    ui.music_artist = label(info, 12, 30, 258, "—");
+    lv_obj_t *lyric_card = box(tile, 12, 102, 376, 92, 0);
+    lv_obj_set_style_radius(lyric_card, 12, 0);
     for (int i = 0; i < 3; i++) {
-        lv_obj_t *line = ui.music_lines[i] = label(lyric_card, 8, 55 + 23 * i, 220, "");
+        lv_obj_t *line = ui.music_lines[i] = label(lyric_card, 8, 7 + 28 * i, 360, "");
         lv_obj_set_height(line, 21);
         lv_obj_set_style_pad_top(line, 2, 0);
-        lv_obj_set_style_pad_hor(line, 5, 0);
+        lv_label_set_long_mode(line, LV_LABEL_LONG_SCROLL_CIRCULAR);
         lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_CENTER, 0);
     }
     lv_obj_set_style_radius(ui.music_lines[1], LV_RADIUS_CIRCLE, 0);
@@ -1271,16 +1273,15 @@ static void build_music(lv_obj_t *tile)
     lv_obj_set_style_bg_opa(ui.music_lines[1], LV_OPA_COVER, 0);
     lv_obj_set_style_text_color(ui.music_lines[1], lv_color_white(), 0);
 
-    lv_obj_t *progress = box(tile, 12, 168, MUSIC_PROGRESS_WIDTH, 10, 1);
+    lv_obj_t *progress = box(info, 12, 61, MUSIC_PROGRESS_WIDTH, 10, 1);
     lv_obj_set_style_radius(progress, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_border_color(progress, lv_color_white(), 0);
     invert(progress, true);
     ui.music_progress = box(progress, 1, 1, 0, 6, 0);
     lv_obj_set_style_radius(ui.music_progress, LV_RADIUS_CIRCLE, 0);
     hide(ui.music_progress, true);
-    ui.music_time = label(tile, 287, 164, 101, "00:00 / --:--");
+    ui.music_time = label(info, 169, 56, 101, "00:00 / --:--");
     lv_obj_set_style_text_align(ui.music_time, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_style_text_color(ui.music_time, lv_color_white(), 0);
 
     const struct { int x, width; const char *text; } controls[] = {
         {12, 48, "|<"}, {66, 84, "播放"}, {156, 48, ">|"}, {210, 50, "音-"}, {266, 50, "音+"},
