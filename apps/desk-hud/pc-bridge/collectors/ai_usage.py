@@ -96,7 +96,7 @@ def collect(folder, today, live=None, *, quota_live=None):
         daily[name] = day_rows or {}
         quota_cache = quota_live.get(name) if quota_live is not None else None
         cached = quota_cache.read() if quota_cache is not None else {}
-        remaining[name] = {window: cached.get(window) for window in quota.empty_quota_windows()}
+        remaining[name] = quota.snapshot_windows(cached)
         source[name] = {"daily": "ccusage" if day_rows is not None else "missing",
                         "monthly": "ccusage" if month_rows is not None else "missing"}
         monthly[name] = (month_rows or {}).get(month_key)

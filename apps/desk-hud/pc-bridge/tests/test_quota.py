@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -28,6 +28,10 @@ def agy_group(name, **windows):
     ]}
 
 
+def quota_windows(h5_pct=None, week_pct=None, h5_reset_at=None, week_reset_at=None):
+    return dict(h5_pct=h5_pct, week_pct=week_pct, h5_reset_at=h5_reset_at, week_reset_at=week_reset_at)
+
+
 class CodexQuotaTests(unittest.TestCase):
     def test_latest_rate_limits_in_most_recent_rollout(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -40,7 +44,7 @@ class CodexQuotaTests(unittest.TestCase):
                              encoding="utf-8")
             newer.write_text(
                 codex_event(primary={"window_minutes": 300, "used_percent": 12}) +
-                codex_event(primary={"window_minutes": 10080, "used_percent": 8},
+                codex_event(primary={"window_minutes": 10080, "used_percent": 8, "resets_at": 1797166800},
                             secondary=None) +
                 json.dumps({"payload": {"text": "x" * 70000}}) + "\n" +
                 '{"payload":{"rate_limits":',
@@ -49,17 +53,30 @@ class CodexQuotaTests(unittest.TestCase):
             os.utime(older, (1000, 1000))
             os.utime(newer, (1010, 1010))
             self.assertEqual(quota.collect_codex_quota(sessions),
-                             {"h5_pct": None, "week_pct": 92})
+                             quota_windows(week_pct=92, week_reset_at=1797166800))
 
     def test_window_duration_rounding_and_clamping(self):
         self.assertEqual(quota.parse_codex_quota({
             "primary": {"window_minutes": 10080, "used_percent": 120},
             "secondary": {"window_minutes": 300, "used_percent": 12.5},
-        }), {"h5_pct": 88, "week_pct": 0})
+        }), quota_windows(h5_pct=88, week_pct=0))
         self.assertEqual(quota.parse_codex_quota({
             "primary": {"window_minutes": 300, "used_percent": -20},
             "secondary": {"window_minutes": 10080, "used_percent": float("nan")},
-        }), {"h5_pct": 100, "week_pct": None})
+        }), quota_windows(h5_pct=100))
+
+    def test_unix_reset_countdowns(self):
+        now = 1796774400
+        windows = quota.parse_codex_quota({
+            "primary": {"window_minutes": 300, "used_percent": 13, "resets_at": now + 16200},
+            "secondary": {"window_minutes": 10080, "used_percent": 8, "resets_at": now + 406800},
+        })
+        with patch.object(quota.time, "time", return_value=now) as clock:
+            self.assertEqual(quota.snapshot_windows(windows), dict(
+                h5_pct=87, week_pct=92, h5_reset="4h30m", week_reset="4d17h",
+            ))
+            clock.return_value += 16200
+            self.assertEqual(quota.snapshot_windows(windows)["h5_reset"], "0m")
 
 
 class AntigravityQuotaTests(unittest.TestCase):
@@ -67,11 +84,22 @@ class AntigravityQuotaTests(unittest.TestCase):
         other = agy_group("Other Models", weekly=0, **{"5h": 0.1})
         gemini = agy_group("Gemini Models", weekly=0.61, **{"5h": 0.87})
         self.assertEqual(quota.parse_antigravity_quota(agy_document(other, gemini)),
-                         {"h5_pct": 87, "week_pct": 61})
+                         quota_windows(h5_pct=87, week_pct=61))
         self.assertEqual(quota.parse_antigravity_quota(agy_document(other)),
-                         {"h5_pct": 10, "week_pct": 0})
+                         quota_windows(h5_pct=10, week_pct=0))
         self.assertEqual(quota.parse_antigravity_quota(agy_document()),
-                         {"h5_pct": None, "week_pct": None})
+                         quota_windows())
+
+    def test_iso_reset_countdown_and_invalid_time(self):
+        group = agy_group("Gemini Models", weekly=0.61, **{"5h": 0.87})
+        group["buckets"][0]["reset_time"] = "unavailable"
+        group["buckets"][1]["reset_time"] = "2026-12-09T04:30:00.000Z"
+        windows = quota.parse_antigravity_quota(agy_document(group))
+        now = datetime(2026, 12, 9, tzinfo=timezone.utc).timestamp()
+        with patch.object(quota.time, "time", return_value=now):
+            self.assertEqual(quota.snapshot_windows(windows), dict(
+                h5_pct=87, week_pct=61, h5_reset="4h30m", week_reset="",
+            ))
 
     def test_local_cli_priority_options_and_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -84,7 +112,7 @@ class AntigravityQuotaTests(unittest.TestCase):
                 run.return_value.stdout = json.dumps(agy_document(
                     agy_group("Gemini Models", weekly=0.613, **{"5h": 1.05})
                 ))
-                self.assertEqual(quota.collect_antigravity_quota(), {"h5_pct": 100, "week_pct": 61})
+                self.assertEqual(quota.collect_antigravity_quota(), quota_windows(h5_pct=100, week_pct=61))
                 self.assertEqual(run.call_args.args[0], [str(installed), "usage", "--json"])
                 self.assertEqual(run.call_args.kwargs["timeout"], 15)
                 self.assertEqual(run.call_args.kwargs["creationflags"],
@@ -119,15 +147,20 @@ class AntigravityQuotaTests(unittest.TestCase):
 
 class UsageQuotaTests(unittest.TestCase):
     def test_usage_quota_schema_preserves_null_and_zero(self):
+        now = 1796774400
+        cached = {
+            "codex": quota_windows(week_pct=92, week_reset_at=now + 406800),
+            "antigravity": quota_windows(h5_pct=0, week_pct=61, h5_reset_at=now + 16200),
+        }
         expected = {
-            "codex": {"h5_pct": None, "week_pct": 92},
-            "antigravity": {"h5_pct": 0, "week_pct": 61},
+            "codex": {"h5_pct": None, "week_pct": 92, "h5_reset": "", "week_reset": "4d17h"},
+            "antigravity": {"h5_pct": 0, "week_pct": 61, "h5_reset": "4h30m", "week_reset": ""},
         }
         quotas = {
             agent: Mock(**{"read.return_value": {**windows, "stale": False}})
-            for agent, windows in expected.items()
+            for agent, windows in cached.items()
         }
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, patch.object(quota.time, "time", return_value=now):
             usage = ai_usage.collect(Path(directory), date(2026, 12, 9), quota_live=quotas)
         self.assertEqual(usage["quota"], expected)
         self.assertEqual(len(usage["week"]), 7)

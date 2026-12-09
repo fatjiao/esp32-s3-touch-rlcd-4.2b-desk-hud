@@ -4,8 +4,10 @@ import time
 from urllib.request import Request, urlopen
 
 
-def fetch_json(url):
-    request = Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+def fetch_json(url, *, data=None, headers=None):
+    request = Request(url, data=data, headers={
+        "User-Agent": "Mozilla/5.0", "Accept": "application/json", **(headers or {}),
+    })
     with urlopen(request, timeout=4) as response:
         return json.loads(response.read(512 * 1024))
 

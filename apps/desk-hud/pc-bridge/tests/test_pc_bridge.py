@@ -8,18 +8,30 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
+from urllib.parse import parse_qs
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import server
-from collectors import ai_status, ai_usage, kline, market, pc_stats
+from collectors import ai_status, ai_usage, kline, lyrics, market, pc_stats, quota, remote
 
 
 def sina_jsonp(data):
     return BytesIO(b"var=(" + json.dumps(data).encode("ascii") + b");")
+
+
+def antigravity_database(path, *rows):
+    connection = sqlite3.connect(path)
+    try:
+        with connection:
+            connection.execute("CREATE TABLE conversation_summaries ("
+                               "title TEXT, status TEXT, not_fully_idle INTEGER, last_modified_time TEXT)")
+            connection.executemany("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)", rows)
+    finally:
+        connection.close()
 
 
 def sina_fields(symbol, price, *, bid="", ask=""):
@@ -87,6 +99,11 @@ class BridgeTests(unittest.TestCase):
         config.update(host="127.0.0.1", port=0, watchlist=["NVDA"],
                       ccusage_out_dir=str(self.folder),
                       codex_state_db=str(self.folder / "absent.sqlite"))
+        self.quotas = {agent: Mock(**{"read.return_value": quota.empty_quota_windows()})
+                       for agent in ai_status.AGENTS}
+        cache = patch.object(quota, "quota_cache", return_value=self.quotas)
+        cache.start()
+        self.addCleanup(cache.stop)
         for collector in ("market", "weather"):
             mock = patch(f"collectors.{collector}.fetch_json", side_effect=TimeoutError)
             mock.start()
@@ -108,8 +125,8 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(response.headers.get_content_type(), "application/json")
             return response.read()
 
-    def post(self, state):
-        body = json.dumps({"agent": "codex", "state": state, "title": "Integration check"})
+    def post(self, state, agent="codex"):
+        body = json.dumps({"agent": agent, "state": state, "title": "Integration check"})
         request = Request(self.base + "/api/v1/ai-status", body.encode("utf-8"),
                           {"Content-Type": "application/json"}, method="POST")
         with urlopen(request, timeout=3) as response:
@@ -133,6 +150,9 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(set(snapshot["pc"]), set(pc_stats.FIELDS))
         self.assertEqual(set(snapshot["ai_status"]), {"codex", "antigravity"})
         self.assertEqual(len(snapshot["ai_usage"]["week"]), 7)
+        self.assertEqual(snapshot["ai_usage"]["quota"], {
+            agent: dict(h5_pct=None, week_pct=None, h5_reset="", week_reset="") for agent in ai_status.AGENTS
+        })
         self.assertIsNone(snapshot["weather"]["temp_c"])
         self.assertEqual(snapshot["market"][0]["symbol"], "NVDA")
         self.assertTrue(snapshot["market"][0]["stale"])
@@ -168,12 +188,24 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(request.get_header("Referer"), "https://finance.sina.com.cn")
             pc = dict(cpu_pct=42.3, mem_pct=68.2, mem_used_gb=21.8, mem_total_gb=32.0,
                       disk_pct=85.6, disk_free_gb=146.0, uptime_min=123456)
-            with patch.object(pc_stats.PCStats, "read", return_value=pc):
+            now = 1796774400
+            for agent, percentages in zip(ai_status.AGENTS, ((87, 92), (72, 61))):
+                self.quotas[agent].read.return_value = dict(
+                    h5_pct=percentages[0], week_pct=percentages[1],
+                    h5_reset_at=now + 16200, week_reset_at=now + 406800,
+                )
+            with (patch.object(pc_stats.PCStats, "read", return_value=pc),
+                  patch.object(quota.time, "time", return_value=now)):
                 body = self.get("/api/v1/snapshot")
-            self.assertEqual(json.loads(body)["pc"], pc)
+            snapshot = json.loads(body)
+            self.assertEqual(snapshot["pc"], pc)
+            self.assertEqual(snapshot["ai_usage"]["quota"], {
+                "codex": dict(h5_pct=87, week_pct=92, h5_reset="4h30m", week_reset="4d17h"),
+                "antigravity": dict(h5_pct=72, week_pct=61, h5_reset="4h30m", week_reset="4d17h"),
+            })
             self.assertLess(len(body), 4096)
-            print(f"\n7 futures with order books, full rolling history and PC stats: {len(body)} bytes", flush=True)
-            rows = json.loads(body)["market"]
+            print(f"\n7 futures with full rolling history, PC stats and quota resets: {len(body)} bytes", flush=True)
+            rows = snapshot["market"]
             self.assertEqual([q["symbol"] for q in rows], expected)
             for q in rows:
                 self.assertNotIn("candles", q)
@@ -289,6 +321,22 @@ class BridgeTests(unittest.TestCase):
         self.assertIsNone(self.post(None)["status"])
         self.assertEqual(json.loads(self.get("/api/v1/snapshot"))["ai_status"]["codex"]["state"], "IDLE")
 
+    def test_antigravity_sqlite_status_and_override(self):
+        path = self.folder / "antigravity.db"
+        antigravity_database(path, ("Current task", "WAITING", 0, "2026-12-09T00:00:00Z"))
+        collect = ai_status.collect_antigravity
+        with patch.object(ai_status, "collect_antigravity", side_effect=lambda: collect(path)):
+            def status():
+                return json.loads(self.get("/api/v1/snapshot"))["ai_status"]["antigravity"]
+
+            auto = status()
+            self.assertEqual((auto["state"], auto["source"]), ("WAIT_INPUT", "sqlite"))
+            self.post("DONE", "antigravity")
+            self.assertEqual(status()["source"], "override")
+            self.assertEqual(status()["state"], "DONE")
+            self.post(None, "antigravity")
+            self.assertEqual(status(), auto)
+
     def test_usage_missing_files_and_partial_month(self):
         today = date(2026, 12, 8)
         usage = ai_usage.collect(self.folder, today)
@@ -306,6 +354,60 @@ class BridgeTests(unittest.TestCase):
 
 
 class CollectorTests(unittest.TestCase):
+    def test_antigravity_latest_read_only_status(self):
+        updated = int(datetime(2026, 12, 9, 6, 10, tzinfo=timezone.utc).timestamp())
+        cases = [("STATE_RUNNING", 0, "RUNNING"), ("WAITING", 1, "RUNNING"),
+                 ("WAITING_FOR_INPUT", 0, "WAIT_INPUT"), ("DONE", 0, "IDLE")]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            default_path = root / ".gemini" / "antigravity" / "conversation_summaries.db"
+            with patch.object(Path, "home", return_value=root):
+                self.assertEqual(ai_status.collect_antigravity(), ai_status.entry())
+                self.assertFalse(default_path.exists())
+                default_path.parent.mkdir(parents=True)
+                for status, busy, expected in cases:
+                    with self.subTest(status=status, busy=busy):
+                        antigravity_database(
+                            default_path,
+                            ("**`Newest\n title`**", status, busy, "2026-12-09T06:10:00.123Z"),
+                            ("Older", "RUNNING", 1, "2026-12-09T06:09:00Z"),
+                        )
+                        self.assertEqual(ai_status.collect_antigravity(),
+                                         ai_status.entry(expected, "Newest title", updated, "sqlite"))
+                        default_path.unlink()
+                default_path.write_bytes(b"not a database")
+                self.assertEqual(ai_status.collect_antigravity(), ai_status.entry())
+
+    def test_netease_cloudsearch_posts_form_and_fetches_timed_lyrics(self):
+        title, artist = "\u96e8\u5929", "\u5b59\u71d5\u59ff"
+        searches = {"result": {"songs": [{"id": 123, "name": title, "ar": [{"name": artist}]}]}}
+        song = {"lrc": {"lyric": "[00:07.321]First line\n[01:02.40]Second line"}}
+        with patch.object(remote, "urlopen", side_effect=[BytesIO(json.dumps(doc).encode("utf-8"))
+                                                          for doc in (searches, song)]) as fetch:
+            self.assertEqual(lyrics.fetch_lines(title, artist),
+                             [dict(ms=7321, text="First line"), dict(ms=62400, text="Second line")])
+        search, lyric = (call.args[0] for call in fetch.call_args_list)
+        self.assertEqual(search.full_url, lyrics.BASE_URL + "cloudsearch/pc")
+        self.assertEqual(search.get_method(), "POST")
+        self.assertEqual(search.get_header("Content-type"), "application/x-www-form-urlencoded")
+        self.assertEqual(search.get_header("Referer"), "https://music.163.com/")
+        self.assertEqual(parse_qs(search.data.decode("ascii")),
+                         {"s": [f"{title} {artist}"], "type": ["1"], "limit": ["3"]})
+        self.assertEqual(lyric.get_method(), "GET")
+        self.assertEqual(lyric.full_url, lyrics.BASE_URL + "song/lyric?id=123&lv=1&kv=1&tv=-1")
+
+    def test_netease_falls_back_to_legacy_post(self):
+        with patch.object(remote, "urlopen", side_effect=[
+            TimeoutError, BytesIO(b'{"result":{"songs":[{"id":456}]} }'),
+            BytesIO(b'{"lrc":{"lyric":"[00:01.00]Fallback"}}'),
+        ]) as fetch:
+            self.assertEqual(lyrics.fetch_lines("Title", "Artist"), [dict(ms=1000, text="Fallback")])
+        primary, fallback, lyric = (call.args[0] for call in fetch.call_args_list)
+        self.assertEqual(fallback.full_url, lyrics.BASE_URL + "search/get")
+        self.assertEqual(fallback.get_method(), "POST")
+        self.assertEqual(fallback.data, primary.data)
+        self.assertEqual(lyric.full_url, lyrics.BASE_URL + "song/lyric?id=456&lv=1&kv=1&tv=-1")
+
     def test_codex_index_and_clean_sqlite_fallback(self):
         now = int(datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc).timestamp())
         with tempfile.TemporaryDirectory() as folder:

@@ -4,7 +4,7 @@ import re
 import sqlite3
 import time
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -77,6 +77,39 @@ def codex_entry(title, timestamp, running, now, source):
     elif age <= 600:
         state = "DONE"
     return entry(state, clean_title(title), updated, source)
+
+
+def collect_antigravity(db_path=None):
+    try:
+        path = (Path(db_path).expanduser() if db_path is not None
+                else Path.home() / ".gemini" / "antigravity" / "conversation_summaries.db")
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
+            row = db.execute(
+                "SELECT title, status, not_fully_idle, last_modified_time FROM conversation_summaries "
+                "ORDER BY last_modified_time DESC LIMIT 1"
+            ).fetchone()
+    except (OSError, sqlite3.Error, RuntimeError, ValueError):
+        return entry()
+    if row is None:
+        return entry()
+
+    title, status, not_fully_idle, timestamp = row
+    status = str(status or "").upper()
+    state = "IDLE"
+    if "RUNNING" in status or not_fully_idle == 1:
+        state = "RUNNING"
+    elif "WAIT" in status:
+        state = "WAIT_INPUT"
+    try:
+        if isinstance(timestamp, str):
+            modified = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            if modified.tzinfo is None:
+                modified = modified.replace(tzinfo=timezone.utc)
+            timestamp = modified.timestamp()
+        updated_at = max(0, int(timestamp))
+    except (OSError, TypeError, ValueError, OverflowError):
+        updated_at = 0
+    return entry(state, clean_title(title), updated_at, "sqlite")
 
 
 def codex_running():

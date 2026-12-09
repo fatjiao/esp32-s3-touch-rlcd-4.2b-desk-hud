@@ -70,7 +70,7 @@ class Bridge:
         now = datetime.now().astimezone()
         status = {
             "codex": ai_status.collect_codex(self.state_path, self.process.read()["running"], int(now.timestamp())),
-            "antigravity": ai_status.entry(),
+            "antigravity": ai_status.collect_antigravity(),
         }
         with self.lock:
             status.update(self.overrides)

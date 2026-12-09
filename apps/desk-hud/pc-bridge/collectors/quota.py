@@ -5,6 +5,8 @@ import math
 import os
 import shutil
 import subprocess
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .remote import RemoteCache
@@ -13,8 +15,8 @@ AGY_QUOTA_TTL = 60
 CODEX_QUOTA_TTL = 15
 
 
-def empty_quota_windows() -> dict[str, int | None]:
-    return {"h5_pct": None, "week_pct": None}
+def empty_quota_windows() -> dict[str, int | float | None]:
+    return {"h5_pct": None, "week_pct": None, "h5_reset_at": None, "week_reset_at": None}
 
 
 def _number(value: object) -> int | float | None:
@@ -27,7 +29,44 @@ def _percent(value: int | float) -> int:
     return round(max(0, min(100, value)))
 
 
-def parse_codex_quota(limits: dict) -> dict[str, int | None]:
+def _reset_time(value: object) -> float | None:
+    if isinstance(value, str):
+        try:
+            reset = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if reset.tzinfo is None:
+                reset = reset.replace(tzinfo=timezone.utc)
+            return reset.timestamp()
+        except (OSError, ValueError, OverflowError):
+            pass
+    return None
+
+
+def _countdown(reset_at: int | float | None, now: float) -> str:
+    if reset_at is None:
+        return ""
+    minutes = max(0, int(reset_at) - int(now)) // 60
+    days, minutes = divmod(minutes, 24 * 60)
+    hours, minutes = divmod(minutes, 60)
+    if days > 99:
+        return ""
+    if days:
+        return f"{days}d{hours}h"
+    if hours:
+        return f"{hours}h{minutes}m"
+    return f"{minutes}m"
+
+
+def snapshot_windows(cached: dict) -> dict[str, int | str | None]:
+    now = time.time()
+    return {
+        "h5_pct": cached.get("h5_pct"),
+        "week_pct": cached.get("week_pct"),
+        "h5_reset": _countdown(cached.get("h5_reset_at"), now),
+        "week_reset": _countdown(cached.get("week_reset_at"), now),
+    }
+
+
+def parse_codex_quota(limits: dict) -> dict[str, int | float | None]:
     result = empty_quota_windows()
     for name in ("primary", "secondary"):
         window = limits.get(name)
@@ -35,12 +74,19 @@ def parse_codex_quota(limits: dict) -> dict[str, int | None]:
             continue
         minutes = _number(window.get("window_minutes"))
         used = _number(window.get("used_percent"))
-        if minutes is None or used is None:
+        if minutes is None:
             continue
         if 0 < minutes <= 360:
-            result["h5_pct"] = _percent(100 - used)
+            key = "h5"
         elif minutes >= 1440:
-            result["week_pct"] = _percent(100 - used)
+            key = "week"
+        else:
+            continue
+        if used is not None:
+            result[f"{key}_pct"] = _percent(100 - used)
+        reset_at = _number(window.get("resets_at"))
+        if reset_at is not None:
+            result[f"{key}_reset_at"] = reset_at
     return result
 
 
@@ -68,7 +114,7 @@ def _latest_codex_limits(path: Path) -> dict:
     return {}
 
 
-def collect_codex_quota(sessions_dir: Path) -> dict[str, int | None]:
+def collect_codex_quota(sessions_dir: Path) -> dict[str, int | float | None]:
     newest = None
     newest_mtime = None
     for path in sessions_dir.rglob("*.jsonl"):
@@ -87,7 +133,7 @@ def collect_codex_quota(sessions_dir: Path) -> dict[str, int | None]:
     return empty_quota_windows()
 
 
-def parse_antigravity_quota(doc: object) -> dict[str, int | None]:
+def parse_antigravity_quota(doc: object) -> dict[str, int | float | None]:
     result = empty_quota_windows()
     command = doc.get("command") if isinstance(doc, dict) else None
     data = command.get("data") if isinstance(command, dict) else None
@@ -105,14 +151,19 @@ def parse_antigravity_quota(doc: object) -> dict[str, int | None]:
     for bucket in buckets:
         if not isinstance(bucket, dict):
             continue
-        remaining = _number(bucket.get("remaining_fraction"))
-        if remaining is None:
-            continue
         window = bucket.get("window")
         if window == "5h":
-            result["h5_pct"] = _percent(remaining * 100)
+            key = "h5"
         elif window == "weekly":
-            result["week_pct"] = _percent(remaining * 100)
+            key = "week"
+        else:
+            continue
+        remaining = _number(bucket.get("remaining_fraction"))
+        if remaining is not None:
+            result[f"{key}_pct"] = _percent(remaining * 100)
+        reset_at = _reset_time(bucket.get("reset_time"))
+        if reset_at is not None:
+            result[f"{key}_reset_at"] = reset_at
     return result
 
 
@@ -125,7 +176,7 @@ def _antigravity_cli() -> str | None:
     return shutil.which("agy")
 
 
-def collect_antigravity_quota() -> dict[str, int | None] | None:
+def collect_antigravity_quota() -> dict[str, int | float | None] | None:
     executable = _antigravity_cli()
     if not executable:
         return None

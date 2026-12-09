@@ -70,15 +70,25 @@ def find_song(songs, title, artist):
 
 
 def fetch_lines(title, artist):
-    query = urlencode({"s": " ".join(filter(None, (title, artist))), "type": 1, "limit": 3})
-    searches = fetch_json(BASE_URL + "search/get/web?" + query)
-    song_id = find_song(searches.get("result", {}).get("songs", []), title, artist)
-    if song_id is None:
-        return []
-    query = urlencode({"id": song_id, "lv": 1, "kv": 1, "tv": -1})
-    song = fetch_json(BASE_URL + "song/lyric?" + query)
-    lrc = song.get("lrc", {}).get("lyric")
-    return parse_lrc(lrc) if isinstance(lrc, str) else []
+    form = urlencode({"s": " ".join(filter(None, (title, artist))), "type": 1, "limit": 3}).encode("ascii")
+    headers = {"Content-Type": "application/x-www-form-urlencoded", "Referer": "https://music.163.com/"}
+    for endpoint in ("cloudsearch/pc", "search/get"):
+        try:
+            searches = fetch_json(BASE_URL + endpoint, data=form, headers=headers)
+            result = searches.get("result") if isinstance(searches, dict) else None
+            songs = result.get("songs") if isinstance(result, dict) else None
+            song_id = find_song(songs, title, artist) if isinstance(songs, list) else None
+            if song_id is None:
+                continue
+            query = urlencode({"id": song_id, "lv": 1, "kv": 1, "tv": -1})
+            song = fetch_json(BASE_URL + "song/lyric?" + query)
+            timed = song.get("lrc") if isinstance(song, dict) else None
+            lrc = timed.get("lyric") if isinstance(timed, dict) else None
+            if isinstance(lrc, str) and (lines := parse_lrc(lrc)):
+                return lines
+        except (OSError, ValueError, TypeError, RecursionError):
+            continue
+    return []
 
 
 def encode_json(data):

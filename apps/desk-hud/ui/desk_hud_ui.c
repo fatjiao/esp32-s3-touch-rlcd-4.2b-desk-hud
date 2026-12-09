@@ -441,6 +441,7 @@ static void page_marker(uint8_t page)
     lv_label_set_text(ui.page_tag, pages[page]);
     for (unsigned i = 0; i < PAGE_COUNT; i++) invert(ui.nav[i], i == page);
     hide(ui.overlay, true);
+    if (page == MUSIC_PAGE) render_music();
 }
 
 static void tile_changed(lv_event_t *event)
@@ -531,28 +532,41 @@ static void build_ai(lv_obj_t *tile)
 
 static void build_usage(lv_obj_t *tile)
 {
-    lv_obj_t *total = box(tile, 10, 8, 186, 83, 2);
-    click(total, toggle_period, 0);
-    ui.period = label(total, 7, 6, 171, "");
-    ui.tokens = label(total, 7, 31, 171, "");
-    ui.cost = label(total, 7, 56, 171, "");
-    lv_obj_t *quota = box(tile, 204, 8, 186, 83, 2);
+    const char *names[] = {"CODEX", "ANTIGRAVITY"};
+    const char *periods[] = {"5h 剩余", "周 剩余"};
     for (unsigned i = 0; i < 2; i++) {
-        ui.quota_labels[i] = label(quota, 7, 5 + i * 40, 171, "");
-        lv_obj_t *track = box(quota, 7, 23 + i * 40, QUOTA_FILL_WIDTH + 4, 11, 1);
-        lv_obj_set_style_radius(track, 2, 0);
-        ui.quota_fills[i] = box(track, 1, 1, 0, 7, 0);
-        invert(ui.quota_fills[i], true);
+        lv_obj_t *card = box(tile, 10 + 194 * i, 8, 186, 196, 2);
+        lv_obj_t *head = box(card, 0, 0, 182, 24, 0);
+        invert(head, true);
+        lv_obj_t *name = label(head, 0, 3, 182, names[i]);
+        lv_obj_set_style_text_color(name, lv_color_white(), 0);
+        lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
+#if LV_FONT_MONTSERRAT_16
+        lv_obj_set_style_text_font(name, &lv_font_montserrat_16, 0);
+#endif
+        box(card, 8, 105, 166, 1, 1);
+        for (unsigned j = 0; j < 2; j++) {
+            quota_window_t *window = &ui.quota_windows[i][j];
+            int y = 31 + 81 * (int)j;
+            label(card, 8, y, 88, periods[j]);
+            window->reset = label(card, 96, y, 78, "");
+            lv_obj_set_style_text_align(window->reset, LV_TEXT_ALIGN_RIGHT, 0);
+            window->percent = label(card, 8, y + 18, 166, "--");
+            lv_obj_set_style_text_align(window->percent, LV_TEXT_ALIGN_CENTER, 0);
+#if LV_FONT_MONTSERRAT_26
+            lv_obj_set_style_text_font(window->percent, &lv_font_montserrat_26, 0);
+#elif LV_FONT_MONTSERRAT_24
+            lv_obj_set_style_text_font(window->percent, &lv_font_montserrat_24, 0);
+#endif
+            for (unsigned segment = 0; segment < QUOTA_SEGMENT_COUNT; segment++) {
+                window->segments[segment] = box(card, 8 + 17 * segment, y + 54, 13, 13, 1);
+            }
+        }
     }
-    lv_obj_t *chart = box(tile, 10, 97, 380, 147, 2);
-    label(chart, 9, 7, 360, "近 7 天用量 · ccusage");
-    box(chart, 9, 103, 360, 1, 1);
-    for (unsigned i = 0; i < 7; i++) {
-        ui.bars[i] = box(chart, 12 + 51 * i, 103, 44, 0, 0);
-        invert(ui.bars[i], true);
-        ui.days[i] = label(chart, 11 + 51 * i, 116, 49, "");
-        lv_obj_set_style_text_align(ui.days[i], LV_TEXT_ALIGN_CENTER, 0);
-    }
+    lv_obj_t *summary = box(tile, 10, 211, 380, 32, 2);
+    ui.usage_summary = label(summary, 4, 6, 368, "");
+    lv_obj_set_style_text_align(ui.usage_summary, LV_TEXT_ALIGN_CENTER, 0);
+    click(summary, toggle_period, 0);
 }
 
 static void build_market(lv_obj_t *tile)
@@ -634,6 +648,74 @@ static void build_io(lv_obj_t *tile)
     }
 }
 
+static void music_command(lv_event_t *event)
+{
+    if (ui.music_callback && ui.music.connected) {
+        ui.music_callback((desk_hud_music_command_t)(uintptr_t)lv_event_get_user_data(event));
+    }
+}
+
+static void build_music(lv_obj_t *tile)
+{
+    lv_obj_set_style_bg_color(tile, lv_color_black(), 0);
+    lv_obj_t *record_card = box(tile, 12, 12, 132, 132, 0);
+    lv_obj_set_style_radius(record_card, 14, 0);
+    lv_obj_t *record = box(record_card, 12, 12, 108, 108, 0);
+    lv_obj_set_style_radius(record, LV_RADIUS_CIRCLE, 0);
+    invert(record, true);
+    lv_obj_t *record_label = box(record, 36, 36, 36, 36, 0);
+    lv_obj_set_style_radius(record_label, LV_RADIUS_CIRCLE, 0);
+    lv_obj_t *spindle = box(record_label, 13, 13, 10, 10, 0);
+    lv_obj_set_style_radius(spindle, LV_RADIUS_CIRCLE, 0);
+    invert(spindle, true);
+    ui.music_needle = box(record, 73, 24, 15, 14, 0);
+    lv_obj_set_style_bg_opa(ui.music_needle, LV_OPA_TRANSP, 0);
+    box(ui.music_needle, 0, 0, 14, 2, 0);
+    box(ui.music_needle, 0, 0, 2, 13, 0);
+    hide(ui.music_needle, true);
+
+    lv_obj_t *lyric_card = box(tile, 152, 12, 236, 132, 0);
+    lv_obj_set_style_radius(lyric_card, 14, 0);
+    ui.music_title = label(lyric_card, 12, 8, 212, "暂无播放");
+    lv_obj_set_style_text_letter_space(ui.music_title, 1, 0);
+    ui.music_artist = label(lyric_card, 12, 28, 212, "—");
+    box(lyric_card, 12, 49, 212, 1, 0);
+    lv_obj_set_style_bg_color(lv_obj_get_child(lyric_card, -1), lv_color_black(), 0);
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *line = ui.music_lines[i] = label(lyric_card, 8, 55 + 23 * i, 220, "");
+        lv_obj_set_height(line, 21);
+        lv_obj_set_style_pad_top(line, 2, 0);
+        lv_obj_set_style_pad_hor(line, 5, 0);
+        lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    lv_obj_set_style_radius(ui.music_lines[1], LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ui.music_lines[1], lv_color_black(), 0);
+
+    lv_obj_t *progress = box(tile, 12, 168, MUSIC_PROGRESS_WIDTH, 10, 1);
+    lv_obj_set_style_radius(progress, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_color(progress, lv_color_white(), 0);
+    invert(progress, true);
+    ui.music_progress = box(progress, 1, 1, 0, 6, 0);
+    lv_obj_set_style_radius(ui.music_progress, LV_RADIUS_CIRCLE, 0);
+    hide(ui.music_progress, true);
+    ui.music_time = label(tile, 287, 164, 101, "00:00 / --:--");
+    lv_obj_set_style_text_align(ui.music_time, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_color(ui.music_time, lv_color_white(), 0);
+
+    const struct { int x, width; const char *text; } controls[] = {
+        {12, 48, "|<"}, {66, 84, "播放"}, {156, 48, ">|"}, {210, 50, "音-"}, {266, 50, "音+"},
+    };
+    for (unsigned i = 0; i < sizeof(controls) / sizeof(controls[0]); i++) {
+        lv_obj_t *button = action(tile, controls[i].x, 202, controls[i].width, 38,
+                                  controls[i].text, music_command, i);
+        lv_obj_set_style_radius(button, 8, 0);
+        if (i == DESK_HUD_MUSIC_PLAY_PAUSE) ui.music_play_caption = lv_obj_get_child(button, 0);
+    }
+    ui.music_status = label(tile, 321, 213, 67, "待配对");
+    lv_obj_set_style_text_align(ui.music_status, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_color(ui.music_status, lv_color_white(), 0);
+}
+
 static void root_deleted(lv_event_t *event)
 {
     (void)event;
@@ -704,9 +786,10 @@ void desk_hud_ui_init(lv_obj_t *parent)
     build_market(ui.tiles[3]);
     build_pc(ui.tiles[4]);
     build_io(ui.tiles[5]);
+    build_music(ui.tiles[MUSIC_PAGE]);
     box(ui.root, 0, 278, 400, 2, 1);
     for (unsigned i = 0; i < PAGE_COUNT; i++) {
-        ui.nav[i] = label(ui.root, 2 + 66 * i, 280, 64, tabs[i]);
+        ui.nav[i] = label(ui.root, 2 + 57 * i, 280, 54, tabs[i]);
         lv_obj_set_height(ui.nav[i], 19);
         lv_obj_set_style_pad_top(ui.nav[i], 2, 0);
         lv_obj_set_style_bg_opa(ui.nav[i], LV_OPA_COVER, 0);
@@ -765,4 +848,23 @@ void desk_hud_ui_set_ext_io_cb(desk_hud_ext_io_cb_t callback)
 void desk_hud_ui_set_kline_request_cb(desk_hud_kline_request_cb_t callback)
 {
     ui.kline_callback = callback;
+}
+
+void desk_hud_ui_set_music_command_cb(desk_hud_music_command_cb_t callback)
+{
+    ui.music_callback = callback;
+}
+
+void desk_hud_ui_set_music(const desk_hud_music_state_t *state, const desk_hud_lyrics_t *lyrics, bool loading)
+{
+    if (!ui.root || !state) return;
+    if (lyrics && lyrics->count && lyrics->count <= DESK_HUD_LYRICS_MAX_LINES) {
+        ui.lyrics = *lyrics;
+    } else if (lyrics || strcmp(ui.music.title, state->title) != 0 ||
+               strcmp(ui.music.artist, state->artist) != 0 || !state->connected) {
+        ui.lyrics.count = 0;
+    }
+    ui.music = *state;
+    ui.lyrics_loading = loading;
+    if (ui.page == MUSIC_PAGE) render_music();
 }
