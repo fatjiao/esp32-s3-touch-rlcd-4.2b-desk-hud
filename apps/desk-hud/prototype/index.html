@@ -332,9 +332,28 @@
 
   /* Page 2: AI Usage */
   .usage-page { gap: 7px; color: #000; }
-  .quota-grid { display: grid; grid-template-columns: repeat(2, 186px); gap: 8px; }
+  .usage-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    flex: 0 0 24px;
+  }
+  .usage-tabs button, .token-total {
+    padding: 0;
+    border: 1px solid #000;
+    border-radius: 0;
+    background: #fff;
+    color: #000;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .usage-tabs button { font-size: 14px; }
+  .usage-tabs button[aria-pressed="true"] { background: #000; color: #fff; }
+  .quota-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; flex: 1; }
+  .usage-view[hidden] { display: none; }
   .quota-card {
-    height: 196px;
     display: grid;
     grid-template-rows: 26px 1fr 1fr;
     border: 1px solid #000;
@@ -354,18 +373,35 @@
   .quota-segments { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
   .quota-segments span { height: 13px; border: 1px solid #000; }
   .quota-segments .filled { background: #000; }
-  .usage-summary {
-    width: 100%;
-    height: 32px;
-    flex-shrink: 0;
-    border: 1px solid #000;
-    background: transparent;
-    color: #000;
-    font: inherit;
+  .token-view { display: grid; grid-template-rows: 88px minmax(0, 1fr); gap: 7px; flex: 1; }
+  .token-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .token-total {
+    display: grid;
+    grid-template-rows: 16px 1fr 16px;
+    padding: 6px 8px;
+    align-items: center;
+    text-align: left;
+  }
+  .token-period, .token-cost, .token-shares, .token-chart-title {
     font-size: 12px;
     font-weight: 700;
-    white-space: nowrap;
+    line-height: 16px;
   }
+  .token-count { text-align: center; font-size: 24px; white-space: nowrap; }
+  .token-cost { text-align: center; }
+  .token-shares, .token-chart {
+    border: 1px solid #000;
+    padding: 5px 8px 6px;
+  }
+  .token-shares { display: grid; align-content: center; gap: 7px; }
+  .token-share-track { height: 9px; border: 1px solid #000; padding: 1px; }
+  .token-share-track span { display: block; height: 100%; background: #000; }
+  .token-chart { display: grid; grid-template-rows: 16px minmax(0, 1fr); gap: 5px; }
+  .token-chart-title { margin: 0; }
+  .token-chart-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .token-day { display: grid; grid-template-rows: minmax(0, 1fr) 14px; text-align: center; font-size: 11px; }
+  .token-day-plot { display: flex; align-items: end; justify-content: center; border-bottom: 1px solid #000; }
+  .token-day-plot span { width: 23px; background: #000; }
 
   .stats-page { gap: 6px; }
   .stats-row { border: 2px solid #000; padding: 4px 8px; min-height: 51px; color: #000; }
@@ -714,7 +750,11 @@
 
           <!-- PAGE 2: AI USAGE (ccusage) -->
           <div class="page usage-page">
-            <div class="quota-grid">
+            <div class="usage-tabs" role="group" aria-label="用量视图">
+              <button type="button" data-usage-view="quotaView" aria-controls="quotaView" aria-pressed="true">剩余额度</button>
+              <button type="button" data-usage-view="tokenView" aria-controls="tokenView" aria-pressed="false">Token统计</button>
+            </div>
+            <div class="usage-view quota-grid" id="quotaView">
               <article class="quota-card" data-provider="codex">
                 <h2 class="quota-heading">CODEX</h2>
               </article>
@@ -722,7 +762,29 @@
                 <h2 class="quota-heading">ANTIGRAVITY</h2>
               </article>
             </div>
-            <button type="button" class="usage-summary mono clickable" id="toggleUsagePeriod"></button>
+            <div class="usage-view token-view" id="tokenView" hidden>
+              <div class="token-top">
+                <button type="button" class="token-total mono clickable" id="toggleUsagePeriod">
+                  <span class="row token-period"><span id="tokenPeriod"></span><span id="tokenNextPeriod"></span></span>
+                  <span class="token-count" id="tokenCount"></span>
+                  <span class="token-cost" id="tokenCost"></span>
+                </button>
+                <div class="token-shares mono">
+                  <div>
+                    <div class="row"><span>CODEX 占比</span><span id="codexShare"></span></div>
+                    <div class="token-share-track" aria-hidden="true"><span id="codexShareBar"></span></div>
+                  </div>
+                  <div>
+                    <div class="row"><span>ANTIGRAVITY 占比</span><span id="agShare"></span></div>
+                    <div class="token-share-track" aria-hidden="true"><span id="agShareBar"></span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="token-chart">
+                <h2 class="token-chart-title" id="tokenChartTitle">近 7 天用量</h2>
+                <div class="token-chart-days mono" id="tokenChartDays" role="list" aria-labelledby="tokenChartTitle"></div>
+              </div>
+            </div>
           </div>
 
           <!-- PAGE 3: MARKET -->
@@ -1121,12 +1183,17 @@ function updateClock() {
 }
 setInterval(updateClock, 1000);
 
-// Usage toggle (Today / Month)
-const demoUsage = {today: {tokens: 12800000, cost_usd: 5.23}, month: {tokens: 42600000, cost_usd: 148.32}};
+// Usage views and Today / Month totals
+const demoUsage = {
+  today: {tokens: 12800000, cost_usd: 5.23, codex_pct: 72, antigravity_pct: 28},
+  month: {tokens: 491000000, cost_usd: 148.32, codex_pct: 64, antigravity_pct: 36},
+  week: [8700000, 14100000, 17200000, 6300000, 19000000, 15500000, 12800000]
+    .map((tokens, i) => ({date: `2026-12-0${i + 3}`, tokens}))
+};
 let usage = demoUsage;
 const formatTokens = Intl.NumberFormat("en", {notation: "compact", maximumFractionDigits: 2});
 const demoQuota = {
-  codex: {h5_pct: null, h5_reset: "", week_pct: 92, week_reset: "4d17h"},
+  codex: {h5_pct: 74, h5_reset: "2h18m", week_pct: 92, week_reset: "4d17h"},
   antigravity: {h5_pct: 87, h5_reset: "4h30m", week_pct: 61, week_reset: "2d5h"}
 };
 
@@ -1156,12 +1223,55 @@ function renderQuota(quota) {
 }
 
 function renderUsage() {
-  const {tokens, cost_usd} = usage[usageMode];
+  const {tokens, cost_usd, codex_pct, antigravity_pct} = usage[usageMode];
   const today = usageMode === "today";
-  const label = today ? "今日" : "本月";
-  const next = today ? "本月" : "今日";
-  put("toggleUsagePeriod", `${label} ${formatTokens.format(tokens)} tok · $${cost_usd.toFixed(2)}  [点按切${next}]`);
+  put("tokenPeriod", today ? "今日" : "本月");
+  put("tokenNextPeriod", today ? "切换本月" : "切换今日");
+  put("tokenCount", `${formatTokens.format(tokens)} tok`);
+  put("tokenCost", `$${cost_usd.toFixed(2)} USD`);
+  for (const [id, share] of [["codexShare", codex_pct], ["agShare", antigravity_pct]]) {
+    const value = Math.max(0, Math.min(100, share ?? 0));
+    put(id, `${value}%`);
+    el(id + "Bar").style.width = `${value}%`;
+  }
+  const week = usage.week ?? [];
+  const peak = Math.max(1, ...week.map(day => day.tokens));
+  tokenDays.forEach(({cell, bar, label}, i) => {
+    const day = week[i];
+    const tokens = day?.tokens ?? 0;
+    label.textContent = day?.date.slice(5, 10) || "--";
+    const value = `${label.textContent} · ${formatTokens.format(tokens)} tok`;
+    cell.title = value;
+    cell.setAttribute("aria-label", value);
+    bar.style.height = `${tokens * 100 / peak}%`;
+  });
 }
+
+const tokenDays = Array.from({length: 7}, () => {
+  const cell = document.createElement("div");
+  cell.className = "token-day";
+  cell.setAttribute("role", "listitem");
+  const plot = document.createElement("div");
+  plot.className = "token-day-plot";
+  const bar = document.createElement("span");
+  plot.append(bar);
+  const label = document.createElement("span");
+  cell.append(plot, label);
+  el("tokenChartDays").append(cell);
+  return {cell, bar, label};
+});
+
+const usageTabs = document.querySelectorAll("[data-usage-view]");
+usageTabs.forEach(tab => {
+  tab.addEventListener("click", () => {
+    usageTabs.forEach(button => {
+      const active = button === tab;
+      button.setAttribute("aria-pressed", active);
+      el(button.dataset.usageView).hidden = !active;
+    });
+  });
+});
+
 el("toggleUsagePeriod").addEventListener("click", () => {
   usageMode = usageMode === "today" ? "month" : "today";
   renderUsage();

@@ -23,6 +23,9 @@ LV_FONT_DECLARE(desk_hud_font_cn_14);
 #define KLINE_PLOT_HEIGHT 114
 #define BATTERY_FILL_WIDTH 22
 #define QUOTA_SEGMENT_COUNT 10
+#define USAGE_SHARE_WIDTH 164
+#define USAGE_CHART_HEIGHT 64
+#define USAGE_CHART_BASELINE 91
 #define MUSIC_PROGRESS_WIDTH 266
 #define WIFI_ROW_HEIGHT 34
 
@@ -39,8 +42,11 @@ static struct {
     lv_obj_t *battery, *battery_fill;
     lv_obj_t *clock, *seconds, *date, *outdoor, *indoor, *home_ai, *home_market;
     lv_obj_t *cards[2], *ai_names[2], *ai_states[2], *titles[2], *updates[2], *bridge;
-    lv_obj_t *usage_summary;
+    lv_obj_t *quota_view, *token_view, *usage_tabs[2];
     quota_window_t quota_windows[2][2];
+    lv_obj_t *usage_period, *usage_tokens, *usage_cost;
+    lv_obj_t *usage_share[2], *usage_share_fill[2];
+    lv_obj_t *usage_bars[DESK_HUD_WEEK_DAYS], *usage_dates[DESK_HUD_WEEK_DAYS];
     lv_obj_t *rows[DESK_HUD_MARKET_MAX], *symbols[DESK_HUD_MARKET_MAX];
     lv_obj_t *prices[DESK_HUD_MARKET_MAX], *changes[DESK_HUD_MARKET_MAX];
     lv_obj_t *overlay, *detail_title, *detail_price, *detail_range, *detail_status;
@@ -244,26 +250,66 @@ static void render_quota_window(quota_window_t *window, bool valid, unsigned per
     }
 }
 
-static void render_usage(void)
+static void render_token_total(void)
 {
     const desk_hud_usage_t *usage = &ui.data.ai_usage;
     const desk_hud_usage_total_t *total = ui.month ? &usage->month : &usage->today;
-    char tokens[24];
-    if (total->tokens >= 1000000) {
-        snprintf(tokens, sizeof(tokens), "%.2fM", (double)total->tokens / 1000000);
+    char text[32];
+    set_text(ui.usage_period, ui.month ? "本月" : "今日");
+    if (total->tokens >= 1000000000) {
+        snprintf(text, sizeof(text), "%.3gB tok", (double)total->tokens / 1000000000);
+    } else if (total->tokens >= 1000000) {
+        int decimals = total->tokens < 100000000 && total->tokens % 1000000 != 0 ? 1 : 0;
+        snprintf(text, sizeof(text), "%.*fM tok", decimals, (double)total->tokens / 1000000);
     } else {
-        snprintf(tokens, sizeof(tokens), "%" PRIu64, total->tokens);
+        snprintf(text, sizeof(text), "%" PRIu64 " tok", total->tokens);
     }
-    char summary[100];
-    snprintf(summary, sizeof(summary), "%s %s tok · $%.2f  [点按切%s]",
-             ui.month ? "本月" : "今日", tokens, total->cost_usd, ui.month ? "今日" : "本月");
-    set_text(ui.usage_summary, summary);
+    set_text(ui.usage_tokens, text);
+    snprintf(text, sizeof(text), "$%.2f USD", total->cost_usd);
+    set_text(ui.usage_cost, text);
+
+    const unsigned shares[] = {total->codex_pct, total->antigravity_pct};
+    for (unsigned i = 0; i < 2; i++) {
+        unsigned percent = shares[i] <= 100 ? shares[i] : 100;
+        snprintf(text, sizeof(text), "%u%%", percent);
+        set_text(ui.usage_share[i], text);
+        unsigned width = (USAGE_SHARE_WIDTH * percent + 50) / 100;
+        if (width) lv_obj_set_width(ui.usage_share_fill[i], width);
+        hide(ui.usage_share_fill[i], width == 0);
+    }
+}
+
+static void render_usage(void)
+{
+    const desk_hud_usage_t *usage = &ui.data.ai_usage;
 
     const desk_hud_quota_agent_t *quotas[] = {&usage->quota.codex, &usage->quota.antigravity};
     for (unsigned i = 0; i < 2; i++) {
         const desk_hud_quota_agent_t *quota = quotas[i];
         render_quota_window(&ui.quota_windows[i][0], quota->h5_valid, quota->h5_pct, quota->h5_reset);
         render_quota_window(&ui.quota_windows[i][1], quota->week_valid, quota->week_pct, quota->week_reset);
+    }
+
+    render_token_total();
+    uint64_t peak = 0;
+    for (unsigned i = 0; i < DESK_HUD_WEEK_DAYS; i++) {
+        if (usage->week[i].tokens > peak) peak = usage->week[i].tokens;
+    }
+    for (unsigned i = 0; i < DESK_HUD_WEEK_DAYS; i++) {
+        const desk_hud_usage_day_t *day = &usage->week[i];
+        size_t date_length = strlen(day->date);
+        const char *date = date_length ? day->date : "--";
+        if (date_length == 10) date += 5;
+        set_text(ui.usage_dates[i], date);
+
+        lv_obj_t *bar = ui.usage_bars[i];
+        if (day->tokens) {
+            int height = (int)((double)day->tokens / (double)peak * USAGE_CHART_HEIGHT + 0.5);
+            if (!height) height = 1;
+            lv_obj_set_height(bar, height);
+            lv_obj_set_y(bar, USAGE_CHART_BASELINE - height);
+        }
+        hide(bar, day->tokens == 0);
     }
 }
 
@@ -525,7 +571,20 @@ static void toggle_period(lv_event_t *event)
 {
     (void)event;
     ui.month = !ui.month;
-    render_usage();
+    render_token_total();
+}
+
+static void show_usage_view(bool tokens)
+{
+    hide(ui.quota_view, tokens);
+    hide(ui.token_view, !tokens);
+    invert(ui.usage_tabs[0], !tokens);
+    invert(ui.usage_tabs[1], tokens);
+}
+
+static void select_usage_view(lv_event_t *event)
+{
+    show_usage_view((uintptr_t)lv_event_get_user_data(event) != 0);
 }
 
 static void open_quote(lv_event_t *event)
@@ -846,12 +905,12 @@ static void build_ai(lv_obj_t *tile)
     ui.bridge = label(box(tile, 10, 191, 380, 35, 2), 9, 8, 356, "");
 }
 
-static void build_usage(lv_obj_t *tile)
+static void build_quota(lv_obj_t *view)
 {
     const char *names[] = {"CODEX", "ANTIGRAVITY"};
     const char *periods[] = {"5h 剩余", "周 剩余"};
     for (unsigned i = 0; i < 2; i++) {
-        lv_obj_t *card = box(tile, 10 + 194 * i, 8, 186, 196, 2);
+        lv_obj_t *card = box(view, 10 + 194 * i, 0, 186, 196, 2);
         lv_obj_t *head = box(card, 0, 0, 182, 24, 0);
         invert(head, true);
         lv_obj_t *name = label(head, 0, 3, 182, names[i]);
@@ -879,10 +938,54 @@ static void build_usage(lv_obj_t *tile)
             }
         }
     }
-    lv_obj_t *summary = box(tile, 10, 211, 380, 32, 2);
-    ui.usage_summary = label(summary, 4, 6, 368, "");
-    lv_obj_set_style_text_align(ui.usage_summary, LV_TEXT_ALIGN_CENTER, 0);
-    click(summary, toggle_period, 0);
+}
+
+static void build_token_stats(lv_obj_t *view)
+{
+    lv_obj_t *total = box(view, 10, 0, 186, 82, 2);
+    ui.usage_period = label(total, 8, 6, 52, "");
+    lv_obj_t *hint = label(total, 87, 6, 87, "点按切换");
+    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_RIGHT, 0);
+    ui.usage_tokens = label(total, 8, 24, 166, "");
+#if LV_FONT_MONTSERRAT_24
+    lv_obj_set_style_text_font(ui.usage_tokens, &lv_font_montserrat_24, 0);
+#endif
+    ui.usage_cost = label(total, 8, 56, 166, "");
+    click(total, toggle_period, 0);
+
+    lv_obj_t *shares = box(view, 204, 0, 186, 82, 2);
+    const char *names[] = {"CODEX 占比", "ANTIGRAVITY 占比"};
+    for (unsigned i = 0; i < 2; i++) {
+        int y = 6 + 35 * (int)i;
+        label(shares, 8, y, 126, names[i]);
+        ui.usage_share[i] = label(shares, 134, y, 40, "");
+        lv_obj_set_style_text_align(ui.usage_share[i], LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_t *track = box(shares, 8, y + 18, USAGE_SHARE_WIDTH + 2, 9, 1);
+        ui.usage_share_fill[i] = box(track, 0, 0, USAGE_SHARE_WIDTH, 7, 0);
+        invert(ui.usage_share_fill[i], true);
+    }
+
+    lv_obj_t *chart = box(view, 10, 90, 380, 114, 2);
+    label(chart, 8, 4, 166, "近 7 天用量");
+    box(chart, 8, USAGE_CHART_BASELINE, 360, 1, 1);
+    for (unsigned i = 0; i < DESK_HUD_WEEK_DAYS; i++) {
+        int x = 9 + 51 * (int)i;
+        ui.usage_bars[i] = box(chart, x + 11, USAGE_CHART_BASELINE - 1, 29, 1, 0);
+        invert(ui.usage_bars[i], true);
+        ui.usage_dates[i] = label(chart, x, USAGE_CHART_BASELINE + 3, 51, "");
+        lv_obj_set_style_text_align(ui.usage_dates[i], LV_TEXT_ALIGN_CENTER, 0);
+    }
+}
+
+static void build_usage(lv_obj_t *tile)
+{
+    ui.usage_tabs[0] = action(tile, 10, 8, 186, 24, "剩余额度", select_usage_view, 0);
+    ui.usage_tabs[1] = action(tile, 204, 8, 186, 24, "Token统计", select_usage_view, 1);
+    ui.quota_view = box(tile, 0, 40, 400, 204, 0);
+    ui.token_view = box(tile, 0, 40, 400, 204, 0);
+    build_quota(ui.quota_view);
+    build_token_stats(ui.token_view);
+    show_usage_view(false);
 }
 
 static void build_market(lv_obj_t *tile)
