@@ -2,6 +2,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "ble_music.h"
 #include "bsp/esp32_s3_touch_rlcd_4_2b.h"
 #include "desk_hud_ui.h"
 #include "esp_log.h"
@@ -10,6 +11,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "network.h"
+#include "nvs_flash.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "desk_hud";
@@ -81,6 +83,7 @@ static void update_environment(desk_hud_snapshot_t *state, bool sht_ready, bool 
     if (state->device.battery_valid) {
         state->device.battery_pct = (uint8_t)battery.percent;
     }
+    ble_music_set_battery(state->device.battery_pct, state->device.battery_valid);
 }
 
 static void update_bridge(desk_hud_snapshot_t *state)
@@ -98,6 +101,31 @@ static void update_bridge(desk_hud_snapshot_t *state)
     state->bridge_online = remote.online;
 }
 
+static void request_kline(const char *symbol)
+{
+    if (!desk_hud_network_request_kline(symbol)) {
+        desk_hud_ui_set_kline_error(symbol);
+    }
+}
+
+static void update_kline(void)
+{
+    static desk_hud_kline_t kline;
+    if (desk_hud_network_read_kline(&kline)) {
+        if (kline.count > 0) {
+            desk_hud_ui_set_kline(&kline);
+        } else {
+            desk_hud_ui_set_kline_error(kline.symbol);
+        }
+    }
+}
+
+static void update_wifi(void)
+{
+    desk_hud_wifi_state_t state;
+    if (desk_hud_network_read_wifi(&state)) desk_hud_ui_set_wifi(&state);
+}
+
 static void local_task(void *arg)
 {
     bool battery_ready = arg != NULL;
@@ -113,6 +141,13 @@ static void local_task(void *arg)
     int64_t next_clock = 0;
     int64_t next_environment = 0;
     int64_t next_rtc_write = 0;
+    int64_t next_music = 0;
+    desk_hud_music_state_t music = {0};
+    static desk_hud_lyrics_t lyrics;
+    bool music_dirty = false;
+    bool lyrics_dirty = false;
+    bool lyrics_refresh = false;
+    bool lyrics_waiting = false;
 
     for (;;) {
         int64_t now = esp_timer_get_time();
@@ -143,23 +178,70 @@ static void local_task(void *arg)
             state.device.wifi_connected = wifi;
             update_bridge(&state);
             redraw = true;
+            if (!wifi && lyrics_waiting) {
+                lyrics_refresh = true;
+                lyrics_waiting = false;
+            }
+        }
+
+        if (now >= next_music) {
+            desk_hud_music_state_t current;
+            ble_music_get_state(&current);
+            if (music.connected != current.connected || strcmp(music.title, current.title) != 0 ||
+                strcmp(music.artist, current.artist) != 0) {
+                lyrics.count = 0;
+                lyrics_dirty = true;
+                lyrics_waiting = false;
+                lyrics_refresh = current.connected && current.title[0];
+            }
+            if (lyrics_refresh && wifi) {
+                lyrics_waiting = desk_hud_network_request_lyrics(current.title, current.artist);
+                lyrics_refresh = false;
+            }
+            if (lyrics_waiting && desk_hud_network_read_lyrics(&lyrics)) {
+                lyrics_waiting = false;
+                lyrics_dirty = true;
+            }
+            music = current;
+            music_dirty = true;
+            next_music = now + 150000;
         }
 
         uint32_t presses = button_ready ? bsp_user_button_get_press_count() : 0;
-        if ((redraw || presses != handled_presses) && bsp_display_lock(50)) {
+        if ((redraw || music_dirty || presses != handled_presses || desk_hud_network_kline_pending() ||
+             desk_hud_network_wifi_pending()) &&
+            bsp_display_lock(50)) {
             if (redraw) {
                 desk_hud_ext_io_sample(state.ext_io);
                 desk_hud_ui_update(&state);
                 redraw = false;
             }
+            if (music_dirty) {
+                desk_hud_ui_set_music(&music, lyrics_dirty ? &lyrics : NULL, lyrics_waiting);
+                lyrics_dirty = false;
+                music_dirty = false;
+            }
             while (handled_presses != presses) {
                 desk_hud_ui_next_page();
                 ++handled_presses;
             }
+            update_kline();
+            update_wifi();
             bsp_display_unlock();
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
+}
+
+static esp_err_t init_nvs(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(TAG, "NVS partition mismatch (%s), erasing and re-initializing", esp_err_to_name(err));
+        err = nvs_flash_erase();
+        if (err == ESP_OK) err = nvs_flash_init();
+    }
+    return err;
 }
 
 void app_main(void)
@@ -181,9 +263,15 @@ void app_main(void)
     }
     desk_hud_ui_init(lv_screen_active());
     desk_hud_ui_set_ext_io_cb(desk_hud_ext_io_set);
+    desk_hud_ui_set_kline_request_cb(request_kline);
+    desk_hud_ui_set_wifi_callbacks(desk_hud_network_scan_wifi, desk_hud_network_connect_wifi);
+    desk_hud_ui_set_music_command_cb(ble_music_command);
     bsp_display_unlock();
 
-    check_peripheral("Network start", desk_hud_network_start());
+    if (check_peripheral("NVS init", init_nvs())) {
+        check_peripheral("Network start", desk_hud_network_start());
+        check_peripheral("BLE music start", ble_music_init());
+    }
     if (xTaskCreate(local_task, "hud_local", 5120, battery_ready ? &battery_ready : NULL, 4, NULL) != pdPASS) {
         ESP_LOGE(TAG, "Could not start local sensor task");
     }

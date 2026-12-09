@@ -5,7 +5,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -15,41 +15,67 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import server
-from collectors import ai_status, ai_usage, market, pc_stats
+from collectors import ai_status, ai_usage, kline, market, pc_stats
 
 
-def sina_fields(symbol, price):
+def sina_jsonp(data):
+    return BytesIO(b"var=(" + json.dumps(data).encode("ascii") + b");")
+
+
+def sina_fields(symbol, price, *, bid="", ask=""):
     if symbol in ("IF", "IM"):
         fields = [""] * 38
         fields[:4] = ["100", "115", "95", str(price)]
         fields[13:15] = ["90", "100"]
+        fields[16], fields[26] = str(bid), str(ask)
         fields[36:38] = ["2026-12-08", "14:05:06"]
     else:
         fields = [""] * 14
         fields[0] = str(price)
+        fields[2:4] = [str(bid), str(ask)]
         fields[4:8] = ["115", "95", "14:05:06", "100"]
         fields[12:14] = ["2026-12-08", "期货"]
     return fields
 
 
 class SinaTests(unittest.TestCase):
-    def test_hf_quote(self):
-        result = market.parse_sina_quote("NQ", sina_fields("NQ", 110), market.placeholder("NQ"))
-        self.assertEqual(result["price"], 110)
-        self.assertEqual(result["change_pct"], 10)
-        self.assertEqual(result["points"], [100, 95, 115, 110])
+    def test_hf_quote_uses_book_midpoint(self):
+        self.assertEqual(market.SINA_TTL, 2)
+        fields = sina_fields("NQ", "110.607", bid=110.25, ask=110.50)
+        result = market.parse_sina_quote("NQ", fields, market.placeholder("NQ"))
+        self.assertEqual((result["bid"], result["ask"], result["price"]), (110.25, 110.50, 110.375))
+        self.assertEqual(result["change_pct"], 10.38)
+        self.assertEqual(result["points"], [100, 95, 115, 110.375])
         self.assertEqual(result["updated_at"],
                          int(datetime(2026, 12, 8, 6, 5, 6, tzinfo=timezone.utc).timestamp()))
 
+    def test_hf_quote_falls_back_to_last_price_with_incomplete_book(self):
+        fields = sina_fields("NQ", 110, bid=109.8, ask=0)
+        result = market.parse_sina_quote("NQ", fields, market.placeholder("NQ"))
+        self.assertEqual((result["bid"], result["ask"], result["price"]), (109.8, None, 110))
+
     def test_nf_quote_uses_previous_close_when_settlement_is_zero(self):
-        fields = sina_fields("IF", 99)
+        fields = sina_fields("IF", 99, bid=98.8, ask=0)
         fields[14] = "0"
         result = market.parse_sina_quote("IF", fields, market.placeholder("IF"))
         self.assertEqual(result["price"], 99)
+        self.assertEqual((result["bid"], result["ask"]), (98.8, 99))
         self.assertEqual(result["change_pct"], 10)
         self.assertEqual(result["points"], [90, 95, 115, 99])
         self.assertEqual(result["updated_at"],
                          int(datetime(2026, 12, 8, 6, 5, 6, tzinfo=timezone.utc).timestamp()))
+
+    def test_domestic_quotes_at_close(self):
+        for symbol in ("IF", "IM"):
+            with self.subTest(symbol=symbol):
+                fields = sina_fields(symbol, 104.5)
+                fields[37] = "15:00:00"
+                result = market.parse_sina_quote(symbol, fields, market.placeholder(symbol))
+                self.assertEqual((result["price"], result["change_pct"]), (104.5, 4.5))
+                self.assertEqual((result["bid"], result["ask"], result["has_book"]),
+                                 (104.5, 104.5, False))
+                self.assertEqual(result["updated_at"],
+                                 int(datetime(2026, 12, 8, 7, tzinfo=timezone.utc).timestamp()))
 
 
 class BridgeTests(unittest.TestCase):
@@ -125,9 +151,12 @@ class BridgeTests(unittest.TestCase):
         create_cache.assert_called_once_with(expected)
         with patch.object(market, "urlopen") as fetch:
             for i in range(20):
+                price = 101234.25 + i / 4
                 payload = "\n".join(
                     'var hq_str_' + market.SINA_SYMBOLS[s] + '="' +
-                    ",".join(sina_fields(s, 101234.25 + i / 4)) + '";' for s in expected)
+                    ",".join(sina_fields(s, price if s in ("IF", "IM") else "101234.607",
+                                         bid=price - 0.25, ask=price + 0.25)) + '";'
+                    for s in expected)
                 fetch.return_value = BytesIO(payload.encode("gbk"))
                 cache._refresh()
             fetch.return_value = BytesIO(payload.encode("gbk"))
@@ -143,12 +172,14 @@ class BridgeTests(unittest.TestCase):
                 body = self.get("/api/v1/snapshot")
             self.assertEqual(json.loads(body)["pc"], pc)
             self.assertLess(len(body), 4096)
-            print(f"\n7 futures with full rolling history + PC stats: {len(body)} bytes", flush=True)
+            print(f"\n7 futures with order books, full rolling history and PC stats: {len(body)} bytes", flush=True)
             rows = json.loads(body)["market"]
             self.assertEqual([q["symbol"] for q in rows], expected)
             for q in rows:
+                self.assertNotIn("candles", q)
                 self.assertEqual(q["source"], "sina")
                 self.assertFalse(q["stale"])
+                self.assertEqual((q["bid"], q["ask"], q["price"]), (101238.75, 101239.25, 101239))
                 self.assertEqual(q["points"], [101235.25 + i / 4 for i in range(16)])
 
             fetch.return_value = BytesIO(payload.split("\n", 1)[1].encode("gbk"))
@@ -160,6 +191,91 @@ class BridgeTests(unittest.TestCase):
             cache._refresh()
             stale = json.loads(self.get("/api/v1/snapshot"))["market"]
             self.assertEqual(stale, [{**q, "stale": True} for q in rows])
+
+    def test_kline_domestic_jsonp_and_size(self):
+        start = datetime(2026, 12, 9, 13)
+        rows = [
+            dict(d=(start + timedelta(minutes=i * 5)).isoformat(sep=" "),
+                 o="101234.25", h="101241.25", l="101229.75", c="101236.50")
+            for i in range(31)
+        ]
+        with patch.object(kline, "urlopen", side_effect=lambda *a, **kw: sina_jsonp(rows)) as fetch:
+            for symbol in ("IF", "IM"):
+                with self.subTest(symbol=symbol):
+                    body = self.get(f"/api/v1/kline?symbol={symbol}&interval=5m&limit=28")
+                    self.assertLess(len(body), 2048)
+                    self.assertEqual(json.loads(body), dict(
+                        symbol=symbol, interval="5m", source="sina", stale=False, candles=[
+                            dict(t=row["d"][11:16], o=101234.25, h=101241.25, l=101229.75, c=101236.50)
+                            for row in rows[-28:]
+                        ],
+                    ))
+                    print(f"\n{symbol} with 28 OHLC candles: {len(body)} bytes", flush=True)
+                    request = fetch.call_args.args[0]
+                    self.assertEqual(request.full_url, kline.SINA_URL +
+                                     f"InnerFuturesNewService.getFewMinLine?symbol={symbol}0&type=5")
+                    self.assertEqual(request.get_header("Referer"), "https://finance.sina.com.cn")
+                    self.assertEqual(request.get_header("User-agent"), "Mozilla/5.0")
+
+    def test_kline_international_aggregates_latest_quote(self):
+        start = datetime(2026, 12, 9, 17, tzinfo=market.SINA_TIMEZONE)
+        samples = [((start + timedelta(minutes=i)).isoformat(), str(price)) for i, price in
+                   [(0, 100), (1, 98), (4, 105), (5, 106), (10, 107), (15, 109), (16, 108)]]
+        latest = {**market.placeholder("NQ"), "stale": False, "price": 110.25,
+                  "updated_at": int((start + timedelta(minutes=16, seconds=20)).timestamp())}
+        with patch.object(kline, "urlopen", return_value=sina_jsonp({"minLine_1d": samples})), \
+                patch.object(market, "fetch_sina_quotes", return_value={"NQ": latest}):
+            chart = json.loads(self.get("/api/v1/kline?symbol=NQ&interval=5m&limit=28"))
+        self.assertEqual((chart["symbol"], chart["interval"], chart["source"], chart["stale"]),
+                         ("NQ", "5m", "sina", False))
+        self.assertEqual(chart["candles"], [
+            dict(t="17:00", o=100, h=105, l=98, c=105),
+            dict(t="17:05", o=106, h=106, l=106, c=106),
+            dict(t="17:10", o=107, h=107, l=107, c=107),
+            dict(t="17:15", o=109, h=110.25, l=108, c=110.25),
+        ])
+
+    def test_kline_yahoo_fallback_on_sparse_sina_with_stale_cache(self):
+        start = datetime(2026, 12, 9, 17, tzinfo=market.SINA_TIMEZONE)
+        # Four minute quotes still leave only one five-minute bucket.
+        samples = [((start + timedelta(minutes=i)).isoformat(), "20000") for i in range(4)]
+        chart = {"chart": {"result": [{
+            "timestamp": [int((start + timedelta(minutes=5 * i)).timestamp()) for i in range(3)],
+            "indicators": {"quote": [{
+                "open": [20000, None, 20010], "high": [20015, None, 20020],
+                "low": [19995, None, 20000], "close": [20011, None, 20007],
+            }]},
+        }]}}
+        route = "/api/v1/kline?symbol=HSI&interval=5m&limit=28"
+        with patch.object(kline, "monotonic", return_value=100) as clock, \
+                patch.object(kline, "urlopen", return_value=sina_jsonp({"minLine_1d": samples})) as sina, \
+                patch.object(kline, "fetch_json", return_value=chart) as yahoo:
+            initial = json.loads(self.get(route))
+            self.assertEqual((initial["source"], initial["stale"]), ("yahoo", False))
+            self.assertEqual(initial["candles"], [
+                dict(t="17:00", o=20000, h=20015, l=19995, c=20011),
+                dict(t="17:10", o=20010, h=20020, l=20000, c=20007),
+            ])
+            yahoo.assert_called_once_with(kline.YAHOO_URL + "%5EHSI?interval=5m&range=1d")
+            clock.return_value = 114
+            limited = json.loads(self.get(route.replace("limit=28", "limit=1")))
+            self.assertEqual(limited["candles"], initial["candles"][-1:])
+            self.assertFalse(limited["stale"])
+            sina.assert_called_once()
+            clock.return_value = 115
+            sina.side_effect = yahoo.side_effect = TimeoutError
+            self.assertEqual(json.loads(self.get(route)), {**initial, "stale": True})
+            self.assertEqual(sina.call_count, 2)
+            self.assertEqual(yahoo.call_count, 2)
+
+    def test_kline_rejects_invalid_parameters(self):
+        for query in ["symbol=NVDA", "symbol=NQ&interval=1m", "symbol=NQ&limit=29",
+                      "symbol=NQ&limit=0", "symbol=NQ&symbol=IF", "interval=5m"]:
+            with self.subTest(query=query):
+                with self.assertRaises(HTTPError) as error:
+                    self.get("/api/v1/kline?" + query)
+                self.assertEqual(error.exception.code, 400)
+                error.exception.close()
 
     def test_status_override_and_clear(self):
         self.assertEqual(self.post("WAIT_INPUT")["status"]["state"], "WAIT_INPUT")

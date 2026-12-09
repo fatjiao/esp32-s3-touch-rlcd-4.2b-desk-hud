@@ -2,11 +2,19 @@
 #define DESK_HUD_MODEL_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define DESK_HUD_MARKET_MAX 8
 #define DESK_HUD_POINTS_MAX 20
+#define DESK_HUD_KLINE_MAX_CANDLES 28
 #define DESK_HUD_WEEK_DAYS 7
+#define DESK_HUD_WIFI_MAX_APS 8
+#define DESK_HUD_WIFI_SSID_BYTES 32
+#define DESK_HUD_WIFI_PASSWORD_BYTES 64
+#define DESK_HUD_MUSIC_METADATA_BYTES 128
+#define DESK_HUD_LYRICS_BODY_CAPACITY 3072
+#define DESK_HUD_LYRICS_MAX_LINES 160
 
 typedef enum {
     DESK_HUD_IDLE, DESK_HUD_RUNNING, DESK_HUD_WAIT_INPUT, DESK_HUD_DONE
@@ -35,6 +43,42 @@ typedef struct {
     bool battery_valid, wifi_connected, wifi_valid;
 } desk_hud_device_t;
 
+typedef enum {
+    DESK_HUD_WIFI_IDLE, DESK_HUD_WIFI_SCANNING, DESK_HUD_WIFI_SCAN_READY,
+    DESK_HUD_WIFI_SCAN_FAILED, DESK_HUD_WIFI_CONNECTING, DESK_HUD_WIFI_CONNECTED,
+    DESK_HUD_WIFI_CONNECT_FAILED, DESK_HUD_WIFI_SAVE_FAILED,
+} desk_hud_wifi_status_t;
+
+typedef struct {
+    char ssid[DESK_HUD_WIFI_SSID_BYTES + 1];
+    int8_t rssi;
+    bool secured;
+} desk_hud_wifi_ap_t;
+
+typedef struct {
+    desk_hud_wifi_status_t status;
+    uint8_t count;
+    desk_hud_wifi_ap_t aps[DESK_HUD_WIFI_MAX_APS];
+} desk_hud_wifi_state_t;
+
+typedef enum {
+    DESK_HUD_MUSIC_PREVIOUS, DESK_HUD_MUSIC_PLAY_PAUSE, DESK_HUD_MUSIC_NEXT,
+    DESK_HUD_MUSIC_VOLUME_DOWN, DESK_HUD_MUSIC_VOLUME_UP,
+} desk_hud_music_command_t;
+
+typedef struct {
+    bool connected, playing;
+    int64_t elapsed_ms;
+    char title[DESK_HUD_MUSIC_METADATA_BYTES], artist[DESK_HUD_MUSIC_METADATA_BYTES];
+} desk_hud_music_state_t;
+
+typedef struct {
+    uint16_t count;
+    uint32_t ms[DESK_HUD_LYRICS_MAX_LINES];
+    uint16_t offset[DESK_HUD_LYRICS_MAX_LINES];
+    char text[DESK_HUD_LYRICS_BODY_CAPACITY];
+} desk_hud_lyrics_t;
+
 typedef struct {
     desk_hud_ai_state_t state;
     char title[121], source[16];
@@ -61,20 +105,41 @@ typedef struct {
 } desk_hud_usage_agent_source_t;
 
 typedef struct {
+    bool h5_valid, week_valid;
+    uint8_t h5_pct, week_pct;
+} desk_hud_quota_agent_t;
+
+typedef struct {
     desk_hud_usage_total_t today, month;
     desk_hud_usage_day_t week[DESK_HUD_WEEK_DAYS];
     struct {
         desk_hud_usage_agent_source_t codex, antigravity;
     } source;
+    struct {
+        desk_hud_quota_agent_t codex, antigravity;
+    } quota;
 } desk_hud_usage_t;
 
 typedef struct {
     char symbol[13], source[16];
     float price, change_pct, points[DESK_HUD_POINTS_MAX];
+    float bid, ask;
     uint64_t updated_at;
     uint8_t point_count;
-    bool valid, stale;
+    bool valid, stale, has_book;
 } desk_hud_quote_t;
+
+typedef struct {
+    char t[6]; /* HH:MM */
+    float o, h, l, c;
+} desk_hud_kline_candle_t;
+
+typedef struct {
+    char symbol[8];
+    bool stale;
+    size_t count;
+    desk_hud_kline_candle_t candles[DESK_HUD_KLINE_MAX_CANDLES];
+} desk_hud_kline_t;
 
 typedef struct {
     float cpu_pct, mem_pct, mem_used_gb, mem_total_gb, disk_pct, disk_free_gb;

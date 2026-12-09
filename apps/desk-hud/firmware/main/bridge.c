@@ -97,6 +97,22 @@ static void read_total(const cJSON *data, desk_hud_usage_total_t *out)
     out->antigravity_pct = percent(FIELD(data, "antigravity_pct"));
 }
 
+static bool read_quota_percent(const cJSON *value, uint8_t *out)
+{
+    if (!cJSON_IsNumber(value) || !(value->valuedouble >= 0 && value->valuedouble <= 100) ||
+        value->valuedouble != (uint8_t)value->valuedouble) {
+        return false;
+    }
+    *out = (uint8_t)value->valuedouble;
+    return true;
+}
+
+static void read_quota(const cJSON *data, desk_hud_quota_agent_t *out)
+{
+    out->h5_valid = read_quota_percent(FIELD(data, "h5_pct"), &out->h5_pct);
+    out->week_valid = read_quota_percent(FIELD(data, "week_pct"), &out->week_pct);
+}
+
 static void read_usage(const cJSON *data, desk_hud_usage_t *out)
 {
     read_total(FIELD(data, "today"), &out->today);
@@ -119,6 +135,10 @@ static void read_usage(const cJSON *data, desk_hud_usage_t *out)
     TEXT(&out->source.codex, monthly, codex);
     TEXT(&out->source.antigravity, daily, antigravity);
     TEXT(&out->source.antigravity, monthly, antigravity);
+
+    const cJSON *quota = FIELD(data, "quota");
+    read_quota(FIELD(quota, "codex"), &out->quota.codex);
+    read_quota(FIELD(quota, "antigravity"), &out->quota.antigravity);
 }
 
 static void read_quote(const cJSON *data, desk_hud_quote_t *out)
@@ -130,6 +150,9 @@ static void read_quote(const cJSON *data, desk_hud_quote_t *out)
     bool has_price = read_float(FIELD(data, "price"), &out->price);
     bool has_change = read_float(FIELD(data, "change_pct"), &out->change_pct);
     out->valid = has_price && has_change;
+    bool has_bid = read_float(FIELD(data, "bid"), &out->bid) && out->bid > 0;
+    bool has_ask = read_float(FIELD(data, "ask"), &out->ask) && out->ask > 0;
+    out->has_book = has_bid && has_ask && !cJSON_IsFalse(FIELD(data, "has_book"));
 
     const cJSON *point = NULL;
     cJSON_ArrayForEach(point, FIELD(data, "points")) {
@@ -186,6 +209,86 @@ bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out)
         }
     }
 
+    cJSON_Delete(root);
+    return valid;
+}
+
+static bool read_candle(const cJSON *item, desk_hud_kline_candle_t *out)
+{
+    const char *time = cJSON_GetStringValue(FIELD(item, "t"));
+    if (!time || strlen(time) != 5 || time[2] != ':' ||
+        time[0] < '0' || time[0] > '2' || time[1] < '0' || time[1] > '9' ||
+        (time[0] == '2' && time[1] > '3') ||
+        time[3] < '0' || time[3] > '5' || time[4] < '0' || time[4] > '9' ||
+        !read_float(FIELD(item, "o"), &out->o) || !read_float(FIELD(item, "h"), &out->h) ||
+        !read_float(FIELD(item, "l"), &out->l) || !read_float(FIELD(item, "c"), &out->c) ||
+        out->l > out->o || out->l > out->c || out->h < out->o || out->h < out->c) {
+        return false;
+    }
+    memcpy(out->t, time, sizeof(out->t));
+    return true;
+}
+
+bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_kline_t *out)
+{
+    cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
+    const char *response_symbol = cJSON_GetStringValue(FIELD(root, "symbol"));
+    const char *interval = cJSON_GetStringValue(FIELD(root, "interval"));
+    const cJSON *stale = FIELD(root, "stale");
+    const cJSON *candles = FIELD(root, "candles");
+    int length = cJSON_GetArraySize(candles);
+    bool valid = response_symbol && strcmp(response_symbol, symbol) == 0 &&
+                 strlen(symbol) < sizeof(out->symbol) && interval && strcmp(interval, "5m") == 0 &&
+                 cJSON_IsBool(stale) && cJSON_IsArray(candles) &&
+                 length > 0 && length <= DESK_HUD_KLINE_MAX_CANDLES;
+
+    out->count = 0;
+    if (valid) {
+        const cJSON *item = NULL;
+        cJSON_ArrayForEach(item, candles) {
+            if (!read_candle(item, &out->candles[out->count])) {
+                valid = false;
+                out->count = 0;
+                break;
+            }
+            ++out->count;
+        }
+        TEXT(out, symbol, root);
+        out->stale = cJSON_IsTrue(stale);
+    }
+
+    cJSON_Delete(root);
+    return valid;
+}
+
+bool desk_hud_bridge_parse_lyrics(const char *json, desk_hud_lyrics_t *out)
+{
+    cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
+    const cJSON *lines = FIELD(root, "lines");
+    bool valid = cJSON_IsArray(lines);
+    size_t used = 0;
+    out->count = 0;
+
+    const cJSON *line = NULL;
+    cJSON_ArrayForEach(line, lines) {
+        if (!valid) break;
+        const cJSON *timestamp = FIELD(line, "ms");
+        double ms = number(timestamp);
+        const char *text = cJSON_GetStringValue(FIELD(line, "text"));
+        size_t length = text ? strlen(text) + 1 : 0;
+        if (!cJSON_IsNumber(timestamp) || !isfinite(timestamp->valuedouble) ||
+            ms < 0 || ms > UINT32_MAX || (double)(uint32_t)ms != ms || length < 2 ||
+            out->count == DESK_HUD_LYRICS_MAX_LINES || length > sizeof(out->text) - used ||
+            (out->count > 0 && ms < out->ms[out->count - 1])) {
+            out->count = 0;
+            valid = false;
+            break;
+        }
+        out->ms[out->count] = (uint32_t)ms;
+        out->offset[out->count++] = (uint16_t)used;
+        memcpy(out->text + used, text, length);
+        used += length;
+    }
     cJSON_Delete(root);
     return valid;
 }

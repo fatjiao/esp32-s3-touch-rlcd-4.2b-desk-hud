@@ -5,6 +5,7 @@ import subprocess
 from datetime import timedelta
 from pathlib import Path
 
+from . import quota
 from .remote import RemoteCache
 
 MAX_TOKENS = 10**15
@@ -77,13 +78,13 @@ def usage_cache(configured=None):
             rows = None
         return {"rows": rows}
 
-    return {(agent, period): RemoteCache({"rows": None},
-                                         lambda a=agent, p=period: fetch(a, p), 60)
+    return {(agent, period): RemoteCache({"rows": None}, lambda a=agent, p=period: fetch(a, p), 60)
             for agent in ("codex", "antigravity") for period in ("daily", "monthly")}
 
 
-def collect(folder, today, live=None):
+def collect(folder, today, live=None, *, quota_live=None):
     daily, monthly, source = {}, {}, {}
+    remaining = {}
     month_key = today.isoformat()[:7]
     for short, name in (("codex", "codex"), ("ag", "antigravity")):
         day_rows = live[name, "daily"].read()["rows"] if live else None
@@ -93,6 +94,9 @@ def collect(folder, today, live=None):
         if month_rows is None:
             month_rows = read_rows(folder / f"raw_{short}_monthly.json", "monthly")
         daily[name] = day_rows or {}
+        quota_cache = quota_live.get(name) if quota_live is not None else None
+        cached = quota_cache.read() if quota_cache is not None else {}
+        remaining[name] = {window: cached.get(window) for window in quota.empty_quota_windows()}
         source[name] = {"daily": "ccusage" if day_rows is not None else "missing",
                         "monthly": "ccusage" if month_rows is not None else "missing"}
         monthly[name] = (month_rows or {}).get(month_key)
@@ -108,4 +112,4 @@ def collect(folder, today, live=None):
         week.append(dict(date=date, tokens=sum(
             rows.get(date, (0, 0))[0] for rows in daily.values())))
     return dict(today=summarize(*(v.get(today.isoformat(), (0, 0)) for v in daily.values())),
-                month=summarize(*monthly.values()), week=week, source=source)
+                month=summarize(*monthly.values()), week=week, source=source, quota=remaining)

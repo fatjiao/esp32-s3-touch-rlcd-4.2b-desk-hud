@@ -15,9 +15,10 @@ ALIASES = {"IF0": "IF", "沪深300": "IF", "IM0": "IM", "中证1000": "IM"}
 MAX_QUOTES = 8
 MAX_POINTS = 20
 SINA_MAX_POINTS = 16
-SINA_TTL = 5
+SINA_TTL = 2
 SINA_TIMEZONE = timezone(timedelta(hours=8))
 SINA_LINE = re.compile(r'var hq_str_(\w+)\s*=\s*"([^"]*)"')
+SINA_HEADERS = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"}
 
 
 def normalize_symbol(symbol):
@@ -30,47 +31,67 @@ def placeholder(symbol):
                 source="placeholder", stale=True)
 
 
+def sina_book_price(fields, index):
+    try:
+        return number(fields[index], 0.01, 1e9)
+    except (IndexError, ValueError):
+        return None
+
+
 def parse_sina_quote(symbol, fields, previous):
-    if SINA_SYMBOLS[symbol].startswith("hf_"):
+    international = SINA_SYMBOLS[symbol].startswith("hf_")
+    if international:
         price, high, low, day, clock = (fields[i] for i in (0, 4, 5, 12, 6))
         settle = float(fields[7])
+        bid_index, ask_index = 2, 3
     else:
         price, high, low, day, clock = (fields[i] for i in (3, 1, 2, 36, 37))
         settle = float(fields[14]) or float(fields[13])
+        bid_index, ask_index = 16, 26
 
-    price = number(price, 0.01, 1e9)
+    bid = sina_book_price(fields, bid_index)
+    ask = sina_book_price(fields, ask_index)
+    if international and bid is not None and ask is not None:
+        price = round((bid + ask) / 2, 3)
+    else:
+        price = number(price, 0.01, 1e9)
     change = number(100 * (price / number(settle, 0.0001, 1e9, 4) - 1), -100, 1e6)
     updated_at = int(datetime.fromisoformat(f"{day}T{clock}").replace(
         tzinfo=SINA_TIMEZONE).timestamp())
     points = previous["points"]
     if not points:
-        points = [number(v, 0, 1e9) for v in (settle, low, high, price)]
+        points = [number(v, 0, 1e9) for v in (settle, low, high)] + [price]
     elif price != previous["price"]:
         points = (points + [price])[-SINA_MAX_POINTS:]
-    return dict(symbol=symbol, price=price, change_pct=change, points=points,
-                updated_at=updated_at, source="sina", stale=False)
+    row = dict(symbol=symbol, price=price, bid=bid, ask=ask, change_pct=change,
+               points=points, updated_at=updated_at, source="sina", stale=False)
+    if not international:
+        row.update(bid=bid if bid is not None else price, ask=ask if ask is not None else price)
+        if bid is None and ask is None:
+            row["has_book"] = False
+    return row
+
+
+def fetch_sina_quotes(previous_rows):
+    url = "https://hq.sinajs.cn/list=" + ",".join(SINA_SYMBOLS[symbol] for symbol in previous_rows)
+    with urlopen(Request(url, headers=SINA_HEADERS), timeout=4) as response:
+        payloads = dict(SINA_LINE.findall(response.read(32 * 1024).decode("gbk")))
+    refreshed = {}
+    for symbol, previous in previous_rows.items():
+        try:
+            fields = payloads[SINA_SYMBOLS[symbol]].split(",")
+            refreshed[symbol] = parse_sina_quote(symbol, fields, previous)
+        except (KeyError, IndexError, ValueError, OverflowError):
+            refreshed[symbol] = {**previous, "stale": True}
+    return refreshed
 
 
 def sina_cache(symbols):
     rows = {symbol: placeholder(symbol) for symbol in symbols}
-    url = "https://hq.sinajs.cn/list=" + ",".join(SINA_SYMBOLS[symbol] for symbol in symbols)
 
     def fetch():
         nonlocal rows
-        request = Request(url, headers={
-            "Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0",
-        })
-        with urlopen(request, timeout=4) as response:
-            payloads = dict(SINA_LINE.findall(response.read(32 * 1024).decode("gbk")))
-        refreshed = {}
-        for symbol in symbols:
-            previous = rows[symbol]
-            try:
-                fields = payloads[SINA_SYMBOLS[symbol]].split(",")
-                refreshed[symbol] = parse_sina_quote(symbol, fields, previous)
-            except (KeyError, IndexError, ValueError, OverflowError):
-                refreshed[symbol] = {**previous, "stale": True}
-        rows = refreshed
+        rows = fetch_sina_quotes(rows)
         return {"rows": rows}
 
     return RemoteCache({"rows": rows}, fetch, SINA_TTL)

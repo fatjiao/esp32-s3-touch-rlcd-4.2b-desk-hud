@@ -17,27 +17,47 @@ LV_FONT_DECLARE(desk_hud_font_cn_14);
 #endif
 #endif
 
-#define PAGE_COUNT 6
+#define PAGE_COUNT 7
+#define MUSIC_PAGE (PAGE_COUNT - 1)
+#define KLINE_PLOT_WIDTH 364
+#define KLINE_PLOT_HEIGHT 114
+#define BATTERY_FILL_WIDTH 22
+#define QUOTA_FILL_WIDTH 166
 
-static const char *const pages[] = {"首页", "AI状态", "用量", "行情", "电脑", "拓展IO"};
-static const char *const tabs[] = {"1 首页", "2 AI", "3 用量", "4 行情", "5 电脑", "6 IO"};
+static const char *const pages[] = {"首页", "AI状态", "用量", "行情", "电脑", "拓展IO", "音乐"};
+static const char *const tabs[] = {"1首页", "2AI", "3用量", "4行情", "5电脑", "6IO", "7音乐"};
 static const char *const weekdays[] = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
 
 static struct {
-    lv_obj_t *root, *view, *tiles[PAGE_COUNT], *nav[PAGE_COUNT], *page_tag, *pill, *wifi, *battery;
+    lv_obj_t *root, *view, *tiles[PAGE_COUNT], *nav[PAGE_COUNT], *page_tag, *pill, *wifi;
+    lv_obj_t *battery, *battery_fill;
     lv_obj_t *clock, *seconds, *date, *outdoor, *indoor, *home_ai, *home_market;
     lv_obj_t *cards[2], *ai_names[2], *ai_states[2], *titles[2], *updates[2], *bridge;
-    lv_obj_t *period, *tokens, *cost, *shares[2], *fills[2], *bars[7], *days[7];
+    lv_obj_t *period, *tokens, *cost, *quota_labels[2], *quota_fills[2], *bars[7], *days[7];
     lv_obj_t *rows[DESK_HUD_MARKET_MAX], *symbols[DESK_HUD_MARKET_MAX];
     lv_obj_t *prices[DESK_HUD_MARKET_MAX], *changes[DESK_HUD_MARKET_MAX];
-    lv_obj_t *overlay, *detail_title, *detail_price, *detail_range, *line;
+    lv_obj_t *overlay, *detail_title, *detail_price, *detail_range, *detail_status;
+    lv_obj_t *plot, *first_time, *last_time;
+    lv_obj_t *wicks[DESK_HUD_KLINE_MAX_CANDLES], *bodies[DESK_HUD_KLINE_MAX_CANDLES];
     lv_obj_t *pc_value[3], *pc_fill[3], *uptime;
     lv_obj_t *io_buttons[DESK_HUD_EXT_IO_COUNT][4], *io_readings[DESK_HUD_EXT_IO_COUNT];
+    lv_obj_t *wifi_overlay, *wifi_list, *wifi_status, *wifi_entry, *wifi_ssid, *password, *keyboard;
+    lv_obj_t *wifi_rows[DESK_HUD_WIFI_MAX_APS], *wifi_names[DESK_HUD_WIFI_MAX_APS];
+    lv_obj_t *wifi_signal[DESK_HUD_WIFI_MAX_APS];
+    lv_obj_t *music_title, *music_artist, *music_status, *music_progress, *music_lines[3];
     desk_hud_ext_io_cb_t io_callback;
-    lv_point_precise_t points[DESK_HUD_POINTS_MAX];
+    desk_hud_kline_request_cb_t kline_callback;
+    desk_hud_wifi_scan_cb_t wifi_scan_callback;
+    desk_hud_wifi_connect_cb_t wifi_connect_callback;
+    desk_hud_music_command_cb_t music_callback;
     desk_hud_snapshot_t data;
-    uint8_t page, selected;
-    bool month;
+    desk_hud_wifi_state_t wifi_data;
+    desk_hud_wifi_ap_t wifi_selected;
+    desk_hud_music_state_t music;
+    desk_hud_lyrics_t lyrics;
+    char detail_symbol[13];
+    uint8_t page;
+    bool month, lyrics_loading;
 } ui;
 
 static void invert(lv_obj_t *obj, bool inverted)
@@ -82,6 +102,21 @@ static void hide(lv_obj_t *obj, bool hidden)
 {
     if (hidden) lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+static lv_obj_t *action(lv_obj_t *parent, int x, int y, int w, int h, const char *text,
+                        lv_event_cb_t callback, uintptr_t value)
+{
+    lv_obj_t *button = box(parent, x, y, w, h, 1);
+    lv_obj_t *caption = label(button, 2, (h - 16) / 2, w - 4, text);
+    lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
+    click(button, callback, value);
+    return button;
+}
+
+static void set_text(lv_obj_t *obj, const char *text)
+{
+    if (strcmp(lv_label_get_text(obj), text) != 0) lv_label_set_text(obj, text);
 }
 
 static const char *state_name(desk_hud_ai_state_t state)
@@ -192,13 +227,20 @@ static void render_usage(void)
         lv_label_set_text_fmt(ui.tokens, "%.2fM tok", (double)total->tokens / 1000000);
     } else lv_label_set_text_fmt(ui.tokens, "%" PRIu64 " tok", total->tokens);
     lv_label_set_text_fmt(ui.cost, "$%.2f USD", total->cost_usd);
-    unsigned shares[] = {total->codex_pct, total->antigravity_pct};
-    const char *names[] = {"CODEX", "ANTIGRAVITY"};
+    const desk_hud_quota_agent_t *quotas[] = {&usage->quota.codex, &usage->quota.antigravity};
+    const char *names[] = {"CODEX", "AGY"};
     for (unsigned i = 0; i < 2; i++) {
-        unsigned pct = shares[i] <= 100 ? shares[i] : 100;
-        lv_label_set_text_fmt(ui.shares[i], "%s   %u%%", names[i], pct);
-        lv_obj_set_width(ui.fills[i], 166 * pct / 100);
-        hide(ui.fills[i], pct == 0);
+        const desk_hud_quota_agent_t *quota = quotas[i];
+        unsigned h5_pct = quota->h5_pct <= 100 ? quota->h5_pct : 100;
+        unsigned week_pct = quota->week_pct <= 100 ? quota->week_pct : 100;
+        char h5[5] = "--", week[5] = "--";
+        if (quota->h5_valid) snprintf(h5, sizeof(h5), "%u%%", h5_pct);
+        if (quota->week_valid) snprintf(week, sizeof(week), "%u%%", week_pct);
+        lv_label_set_text_fmt(ui.quota_labels[i], "%s 5h:%s 周:%s", names[i], h5, week);
+        unsigned pct = quota->week_valid ? week_pct : quota->h5_valid ? h5_pct : 0;
+        unsigned fill = (QUOTA_FILL_WIDTH * pct + 50) / 100;
+        lv_obj_set_width(ui.quota_fills[i], fill ? fill : 1);
+        hide(ui.quota_fills[i], pct == 0);
     }
     uint64_t peak = 0;
     for (unsigned i = 0; i < 7; i++) {
@@ -213,35 +255,99 @@ static void render_usage(void)
     }
 }
 
-static void render_detail(void)
+static void render_detail_price(void)
 {
-    if (ui.selected >= ui.data.market_count || ui.selected >= DESK_HUD_MARKET_MAX) {
-        hide(ui.overlay, true);
+    for (unsigned i = 0; i < ui.data.market_count && i < DESK_HUD_MARKET_MAX; i++) {
+        const desk_hud_quote_t *quote = &ui.data.market[i];
+        if (quote->valid && strcmp(quote->symbol, ui.detail_symbol) == 0) {
+            lv_label_set_text_fmt(ui.detail_price, "%.2f   %+.2f%%%s", quote->price, quote->change_pct,
+                                  quote->stale ? "   缓存" : "");
+            return;
+        }
+    }
+    lv_label_set_text(ui.detail_price, "--");
+}
+
+static bool detail_shows(const char *symbol)
+{
+    return ui.overlay && symbol && !lv_obj_has_flag(ui.overlay, LV_OBJ_FLAG_HIDDEN) &&
+           strcmp(symbol, ui.detail_symbol) == 0;
+}
+
+static void show_detail_status(const char *text)
+{
+    hide(ui.plot, true);
+    lv_label_set_text(ui.detail_status, text);
+    hide(ui.detail_status, false);
+    lv_label_set_text(ui.detail_range, "高 --   低 --");
+}
+
+static int candle_y(float price, float low, float high)
+{
+    if (high == low) return KLINE_PLOT_HEIGHT / 2;
+    double fraction = ((double)high - price) / ((double)high - low);
+    return 2 + (int)((KLINE_PLOT_HEIGHT - 5) * fraction + 0.5);
+}
+
+void desk_hud_ui_set_kline(const desk_hud_kline_t *kline)
+{
+    if (!kline || !detail_shows(kline->symbol)) return;
+    size_t count = kline->count;
+    if (count == 0 || count > DESK_HUD_KLINE_MAX_CANDLES) {
+        desk_hud_ui_set_kline_error(kline->symbol);
         return;
     }
-    const desk_hud_quote_t *quote = &ui.data.market[ui.selected];
-    lv_label_set_text_fmt(ui.detail_title, "%s%s", quote->symbol, quote->stale ? "  (STALE)" : "");
-    if (quote->valid) {
-        lv_label_set_text_fmt(ui.detail_price, "%.2f   %+.2f%%", quote->price, quote->change_pct);
-    } else lv_label_set_text(ui.detail_price, "--");
-    unsigned count = quote->point_count;
-    if (count < 2 || count > DESK_HUD_POINTS_MAX) {
-        hide(ui.line, true);
-        lv_label_set_text(ui.detail_range, "分时数据暂不可用");
-        return;
+    const desk_hud_kline_candle_t *candles = kline->candles;
+    float low = candles[0].l, high = candles[0].h;
+    for (size_t i = 1; i < count; i++) {
+        if (candles[i].l < low) low = candles[i].l;
+        if (candles[i].h > high) high = candles[i].h;
     }
-    float low = quote->points[0], high = low;
-    for (unsigned i = 1; i < count; i++) {
-        if (quote->points[i] < low) low = quote->points[i];
-        if (quote->points[i] > high) high = quote->points[i];
+    for (size_t i = 0; i < count; i++) {
+        const desk_hud_kline_candle_t *candle = &candles[i];
+        int x = (int)((2 * i + 1) * KLINE_PLOT_WIDTH / (2 * count));
+        int wick_top = candle_y(candle->h, low, high);
+        int wick_bottom = candle_y(candle->l, low, high);
+        lv_obj_set_pos(ui.wicks[i], x, wick_top);
+        lv_obj_set_height(ui.wicks[i], wick_bottom - wick_top + 1);
+        bool rising = candle->c >= candle->o;
+        int top = candle_y(rising ? candle->c : candle->o, low, high);
+        int bottom = candle_y(rising ? candle->o : candle->c, low, high);
+        if (bottom - top < 2) {
+            /* Keep even a doji's white interior visible between its borders. */
+            top = (top + bottom) / 2 - 1;
+            bottom = top + 2;
+        }
+        lv_obj_set_pos(ui.bodies[i], x - 3, top);
+        lv_obj_set_height(ui.bodies[i], bottom - top + 1);
+        invert(ui.bodies[i], !rising);
+        hide(ui.wicks[i], false);
+        hide(ui.bodies[i], false);
     }
-    for (unsigned i = 0; i < count; i++) {
-        ui.points[i].x = 10 + (350 * i / (count - 1));
-        ui.points[i].y = high > low ? 116 - (int)(105 * (quote->points[i] - low) / (high - low)) : 64;
+    for (size_t i = count; i < DESK_HUD_KLINE_MAX_CANDLES; i++) {
+        hide(ui.wicks[i], true);
+        hide(ui.bodies[i], true);
     }
-    lv_line_set_points(ui.line, ui.points, count);
-    hide(ui.line, false);
-    lv_label_set_text_fmt(ui.detail_range, "区间 %.2f - %.2f", low, high);
+    lv_label_set_text_fmt(ui.detail_title, "%s · 5min K线%s", ui.detail_symbol,
+                          kline->stale ? "   缓存" : "");
+    lv_label_set_text(ui.first_time, candles[0].t);
+    lv_label_set_text(ui.last_time, count > 1 ? candles[count - 1].t : "");
+    lv_label_set_text_fmt(ui.detail_range, "高 %.2f   低 %.2f", high, low);
+    hide(ui.detail_status, true);
+    hide(ui.plot, false);
+}
+
+void desk_hud_ui_set_kline_error(const char *symbol)
+{
+    if (detail_shows(symbol)) show_detail_status("K线数据暂不可用");
+}
+
+static void format_book_price(char *text, size_t size, float value)
+{
+    int length = snprintf(text, size, "%.2f", value);
+    if (length > 0 && (size_t)length < size && text[length - 1] == '0') {
+        text[length - 1] = '\0';
+    }
 }
 
 static void render_market(void)
@@ -253,7 +359,14 @@ static void render_market(void)
         lv_obj_set_y(ui.rows[i], 18 + (int)i * pitch);
         lv_label_set_text_fmt(ui.symbols[i], "%s%s", q->symbol, q->stale ? " *" : "");
         if (q->valid) {
-            lv_label_set_text_fmt(ui.prices[i], "%.2f", q->price);
+            if (q->has_book) {
+                char bid[48], ask[48];
+                format_book_price(bid, sizeof(bid), q->bid);
+                format_book_price(ask, sizeof(ask), q->ask);
+                lv_label_set_text_fmt(ui.prices[i], "%s/%s", bid, ask);
+            } else {
+                lv_label_set_text_fmt(ui.prices[i], "%.2f", q->price);
+            }
             lv_label_set_text_fmt(ui.changes[i], "%+.2f%%", q->change_pct);
         } else {
             lv_label_set_text(ui.prices[i], "--");
@@ -261,7 +374,7 @@ static void render_market(void)
         }
         invert(ui.changes[i], q->valid && q->change_pct > 0);
     }
-    if (!lv_obj_has_flag(ui.overlay, LV_OBJ_FLAG_HIDDEN)) render_detail();
+    if (!lv_obj_has_flag(ui.overlay, LV_OBJ_FLAG_HIDDEN)) render_detail_price();
 }
 
 static void render_pc(void)
@@ -353,9 +466,17 @@ static void toggle_period(lv_event_t *event)
 
 static void open_quote(lv_event_t *event)
 {
-    ui.selected = (uintptr_t)lv_event_get_user_data(event);
+    uintptr_t index = (uintptr_t)lv_event_get_user_data(event);
+    if (index >= ui.data.market_count || index >= DESK_HUD_MARKET_MAX) return;
+    const char *symbol = ui.data.market[index].symbol;
+    if (!symbol[0]) return;
+    snprintf(ui.detail_symbol, sizeof(ui.detail_symbol), "%s", symbol);
     hide(ui.overlay, false);
-    render_detail();
+    lv_label_set_text_fmt(ui.detail_title, "%s · 5min K线", ui.detail_symbol);
+    render_detail_price();
+    show_detail_status("加载 5min K线...");
+    if (ui.kline_callback) ui.kline_callback(ui.detail_symbol);
+    else desk_hud_ui_set_kline_error(ui.detail_symbol);
 }
 
 static void close_quote(lv_event_t *event)
@@ -415,12 +536,13 @@ static void build_usage(lv_obj_t *tile)
     ui.period = label(total, 7, 6, 171, "");
     ui.tokens = label(total, 7, 31, 171, "");
     ui.cost = label(total, 7, 56, 171, "");
-    lv_obj_t *shares = box(tile, 204, 8, 186, 83, 2);
+    lv_obj_t *quota = box(tile, 204, 8, 186, 83, 2);
     for (unsigned i = 0; i < 2; i++) {
-        ui.shares[i] = label(shares, 7, 5 + i * 36, 171, "");
-        lv_obj_t *track = box(shares, 7, 23 + i * 36, 170, 11, 1);
-        ui.fills[i] = box(track, 2, 2, 0, 7, 0);
-        invert(ui.fills[i], true);
+        ui.quota_labels[i] = label(quota, 7, 5 + i * 40, 171, "");
+        lv_obj_t *track = box(quota, 7, 23 + i * 40, QUOTA_FILL_WIDTH + 4, 11, 1);
+        lv_obj_set_style_radius(track, 2, 0);
+        ui.quota_fills[i] = box(track, 1, 1, 0, 7, 0);
+        invert(ui.quota_fills[i], true);
     }
     lv_obj_t *chart = box(tile, 10, 97, 380, 147, 2);
     label(chart, 9, 7, 360, "近 7 天用量 · ccusage");
@@ -435,11 +557,11 @@ static void build_usage(lv_obj_t *tile)
 
 static void build_market(lv_obj_t *tile)
 {
-    label(tile, 10, 0, 380, "实时期货   * 缓存   点按看分时");
+    label(tile, 10, 0, 380, "实时期货 · 买一/卖一 · 点按看5mK线");
     for (unsigned i = 0; i < DESK_HUD_MARKET_MAX; i++) {
         lv_obj_t *row = ui.rows[i] = box(tile, 10, 18 + i * 29, 380, 27, 2);
-        ui.symbols[i] = label(row, 8, 4, 133, "");
-        ui.prices[i] = label(row, 141, 4, 121, "");
+        ui.symbols[i] = label(row, 8, 4, 68, "");
+        ui.prices[i] = label(row, 82, 4, 180, "");
         ui.changes[i] = label(row, 271, 3, 99, "");
         lv_obj_set_style_text_align(ui.changes[i], LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_bg_opa(ui.changes[i], LV_OPA_COVER, 0);
@@ -450,12 +572,23 @@ static void build_market(lv_obj_t *tile)
     ui.overlay = box(ui.root, 0, 28, 400, 250, 0);
     lv_obj_set_style_text_font(ui.overlay, DESK_HUD_FONT_CN, 0);
     lv_obj_add_flag(ui.overlay, LV_OBJ_FLAG_CLICKABLE);
-    ui.detail_title = label(ui.overlay, 10, 11, 380, "");
-    ui.detail_price = label(ui.overlay, 10, 40, 380, "");
-    lv_obj_t *frame = box(ui.overlay, 10, 68, 380, 132, 2);
-    ui.line = lv_line_create(frame);
-    lv_obj_set_style_line_color(ui.line, lv_color_black(), 0);
-    lv_obj_set_style_line_width(ui.line, 2, 0);
+    ui.detail_title = label(ui.overlay, 10, 9, 380, "");
+    ui.detail_price = label(ui.overlay, 10, 34, 380, "");
+    lv_obj_t *frame = box(ui.overlay, 10, 60, 380, 146, 2);
+    ui.plot = box(frame, 6, 4, KLINE_PLOT_WIDTH, 136, 0);
+    /* Draw all wicks first so the bodies cover the middle of each wick. */
+    for (size_t i = 0; i < DESK_HUD_KLINE_MAX_CANDLES; i++) {
+        ui.wicks[i] = box(ui.plot, 0, 0, 1, 1, 0);
+        invert(ui.wicks[i], true);
+    }
+    for (size_t i = 0; i < DESK_HUD_KLINE_MAX_CANDLES; i++) {
+        ui.bodies[i] = box(ui.plot, 0, 0, 7, 3, 1);
+    }
+    ui.first_time = label(ui.plot, 0, 117, 70, "");
+    ui.last_time = label(ui.plot, KLINE_PLOT_WIDTH - 70, 117, 70, "");
+    lv_obj_set_style_text_align(ui.last_time, LV_TEXT_ALIGN_RIGHT, 0);
+    ui.detail_status = label(frame, 6, 59, KLINE_PLOT_WIDTH, "");
+    lv_obj_set_style_text_align(ui.detail_status, LV_TEXT_ALIGN_CENTER, 0);
     ui.detail_range = label(ui.overlay, 10, 220, 266, "");
     lv_obj_t *close = box(ui.overlay, 286, 210, 104, 32, 1);
     invert(close, true);
@@ -532,10 +665,16 @@ void desk_hud_ui_init(lv_obj_t *parent)
     lv_obj_set_height(ui.wifi, 18);
     lv_label_set_long_mode(ui.wifi, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(ui.wifi, LV_TEXT_ALIGN_RIGHT, 0);
-    ui.battery = label(ui.root, 322, 5, 72, "");
+    ui.battery = label(ui.root, 322, 5, 36, "");
     lv_obj_set_height(ui.battery, 18);
     lv_label_set_long_mode(ui.battery, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(ui.battery, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_t *battery_frame = box(ui.root, 362, 7, 28, 13, 2);
+    lv_obj_set_style_radius(battery_frame, 3, 0);
+    ui.battery_fill = box(battery_frame, 1, 1, 0, 7, 0);
+    invert(ui.battery_fill, true);
+    lv_obj_t *battery_terminal = box(ui.root, 390, 11, 4, 5, 0);
+    invert(battery_terminal, true);
     box(ui.root, 0, 26, 400, 2, 1);
 
     ui.view = lv_tileview_create(ui.root);
@@ -585,9 +724,13 @@ void desk_hud_ui_update(const desk_hud_snapshot_t *data)
     if (data != &ui.data) ui.data = *data;
     lv_label_set_text(ui.wifi, !data->device.wifi_valid ? "WiFi --" :
                       data->device.wifi_connected ? "WiFi正常" : "WiFi断开");
+    unsigned battery_pct = data->device.battery_pct <= 100 ? data->device.battery_pct : 100;
     if (data->device.battery_valid) {
-        lv_label_set_text_fmt(ui.battery, "电量 %u%%", (unsigned)data->device.battery_pct);
-    } else lv_label_set_text(ui.battery, "电量 --");
+        lv_label_set_text_fmt(ui.battery, "%u%%", battery_pct);
+    } else lv_label_set_text(ui.battery, "--");
+    unsigned fill = (BATTERY_FILL_WIDTH * battery_pct + 50) / 100;
+    lv_obj_set_width(ui.battery_fill, fill ? fill : 1);
+    hide(ui.battery_fill, !data->device.battery_valid || battery_pct == 0);
     render_home();
     render_ai();
     render_usage();
@@ -617,4 +760,9 @@ uint8_t desk_hud_ui_get_page(void)
 void desk_hud_ui_set_ext_io_cb(desk_hud_ext_io_cb_t callback)
 {
     ui.io_callback = callback;
+}
+
+void desk_hud_ui_set_kline_request_cb(desk_hud_kline_request_cb_t callback)
+{
+    ui.kline_callback = callback;
 }

@@ -13,3 +13,5 @@ typedef struct {
 } desk_hud_bridge_data_t;
 
 bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out);
+bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_kline_t *out);
+bool desk_hud_bridge_parse_lyrics(const char *json, desk_hud_lyrics_t *out);

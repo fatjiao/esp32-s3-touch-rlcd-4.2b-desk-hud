@@ -65,8 +65,8 @@
     gap: 10px;
   }
   .screen-stage {
-    width: calc(400px * var(--scale));
-    height: calc(300px * var(--scale));
+    width: calc(400px * var(--scale) + 4px);
+    height: calc(300px * var(--scale) + 4px);
     position: relative;
     overflow: hidden;
     border-radius: 4px;
@@ -141,7 +141,28 @@
     align-items: center;
     gap: 8px;
     font-size: 11px;
+    white-space: nowrap;
   }
+  .sb-battery { display: flex; align-items: center; gap: 4px; padding-right: 3px; }
+  .sb-battery-case {
+    position: relative;
+    width: 24px;
+    height: 12px;
+    padding: 1px;
+    border: 2px solid var(--ink);
+    border-radius: 4px;
+  }
+  .sb-battery-case::after {
+    content: "";
+    position: absolute;
+    left: calc(100% + 2px);
+    top: 1px;
+    width: 3px;
+    height: 6px;
+    background: var(--ink);
+    border-radius: 0 1px 1px 0;
+  }
+  .sb-battery-fill { display: block; height: 100%; background: var(--ink); border-radius: 1px; }
 
   /* Main viewport area (250px) */
   .pages-viewport {
@@ -153,7 +174,6 @@
   }
   .pages-track {
     display: flex;
-    width: 1600px;
     height: 250px;
     transition: transform 0.2s steps(6, end);
   }
@@ -172,27 +192,30 @@
     height: 22px;
     border-top: 2px solid var(--ink);
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 10px;
+    padding: 0 2px;
     font-size: 11px;
     font-weight: 700;
     flex-shrink: 0;
   }
   .nav-tabs {
-    display: flex;
-    gap: 4px;
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 2px;
+    width: 100%;
   }
   .nav-tab {
-    padding: 1px 7px;
+    padding: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
     cursor: pointer;
-    border: 1.5px solid transparent;
+    border: 0;
+    white-space: nowrap;
   }
   .nav-tab.active {
     background: var(--ink);
     color: var(--paper);
   }
-  .nav-hint { font-size: 10px; }
 
   /* Common 1-bit card primitives */
   .box {
@@ -315,6 +338,7 @@
   }
   .metric-big { font-size: 22px; font-weight: 800; line-height: 1.1; }
   .metric-lbl { font-size: 10px; font-weight: 700; }
+  .usage-quota { justify-content: center; font-size: 11px; font-weight: 700; white-space: nowrap; }
   .bar-track {
     height: 12px;
     border: 2px solid var(--ink);
@@ -380,7 +404,8 @@
   }
   .mkt-row {
     display: grid;
-    grid-template-columns: 78px 1fr 82px 74px;
+    grid-template-columns: 48px minmax(0, 1fr) 154px 66px;
+    column-gap: 6px;
     align-items: center;
     border: 2px solid var(--ink);
     height: 29px;
@@ -391,6 +416,7 @@
     cursor: pointer;
   }
   .mkt-table:has(.mkt-row:nth-child(8)) .mkt-row { height: 26px; }
+  .mkt-price { text-align: right; white-space: nowrap; }
   .mkt-chg {
     text-align: center;
     padding: 1px 4px;
@@ -413,6 +439,93 @@
     z-index: 10;
   }
   .mkt-detail.open { display: flex; }
+  .mkt-chart {
+    position: relative;
+    display: grid;
+    place-items: center;
+    border: 2px solid var(--ink);
+  }
+  .mkt-chart canvas { display: block; }
+  .mkt-chart-status { position: absolute; font-size: 12px; font-weight: 700; }
+  .mkt-close { border: 0; font: inherit; padding: 4px 10px; }
+
+  .screen-button {
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 700;
+    padding: 2px 6px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .screen-button:active, .screen-button[aria-pressed="true"] {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .screen-button:disabled { opacity: 0.55; cursor: default; }
+
+  /* Wi-Fi configuration overlay */
+  .wifi-dialog {
+    position: absolute;
+    inset: 28px 0 22px;
+    z-index: 11;
+    padding: 5px 10px;
+    background: var(--paper);
+    font-size: 12px;
+    cursor: default;
+  }
+  .wifi-dialog h2 { font-size: 14px; margin: 0; }
+  .wifi-status { min-height: 15px; margin: 3px 0; }
+  .wifi-networks { display: grid; gap: 1px; }
+  .wifi-network { width: 100%; height: 24px; text-align: left; }
+  .wifi-network span:first-child, #wifiSelected, .music-meta > div:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .wifi-password {
+    min-width: 0;
+    width: 100%;
+    height: 27px;
+    margin: 4px 0 0;
+    padding: 2px 5px;
+    border: 1px solid var(--ink);
+    border-radius: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    user-select: auto;
+  }
+  .wifi-keyboard { display: grid; gap: 2px; margin: 3px 0; }
+  .wifi-keys { display: flex; justify-content: center; gap: 2px; }
+  .wifi-keys button { height: 27px; flex: 1; min-width: 0; padding: 0; }
+  .wifi-keys button[data-key=" "] { flex: 3; }
+
+  /* Page 6: iPhone media remote */
+  .music-meta { font-size: 12px; }
+  .music-meta > div:last-child { flex-shrink: 0; text-align: right; }
+  .music-title { font-size: 18px; overflow: hidden; text-overflow: ellipsis; }
+  .music-lyrics {
+    flex: 1;
+    display: grid;
+    grid-template-rows: repeat(3, 1fr);
+    border: 2px solid var(--ink);
+    text-align: center;
+  }
+  .music-lyrics div {
+    align-content: center;
+    overflow: hidden;
+    padding: 0 4px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+  }
+  .music-lyrics .current { background: var(--ink); color: var(--paper); font-weight: 700; }
+  .music-status { font-size: 11px; font-weight: 700; }
+  .music-controls { display: grid; grid-template-columns: 1fr 1.3fr 1fr .7fr .7fr; gap: 4px; }
+  .music-controls button { height: 30px; font-size: 12px; }
 
   /* Physical hardware button row */
   .hw-buttons {
@@ -488,12 +601,17 @@
           <span class="sb-ai-pill alert" id="sbAiPill" title="点按直达 AI 状态页">● CODEX 运行中</span>
         </div>
         <div class="sb-right mono">
-          <span id="sbWifi">WiFi:OK</span>
-          <span id="sbBat">BAT 86%</span>
+          <button type="button" class="screen-button" id="sbWifi" aria-controls="wifiDialog" aria-expanded="false">WiFi正常</button>
+          <span class="sb-battery">
+            <span id="sbBat">--</span>
+            <span class="sb-battery-case" aria-hidden="true">
+              <span class="sb-battery-fill" id="sbBatFill" style="width:0"></span>
+            </span>
+          </span>
         </div>
       </div>
 
-      <!-- 6 Swipeable Pages (250px) -->
+      <!-- 7 Swipeable Pages (250px) -->
       <div class="pages-viewport" id="viewport">
         <div class="pages-track" id="track">
 
@@ -585,15 +703,15 @@
                 <div class="metric-big mono" id="usageTokens">1.84M tok</div>
                 <div class="bold mono" style="font-size:11px;" id="usageCost">≈ $6.42 USD</div>
               </div>
-              <div class="box col" style="justify-content:center;">
-                <div class="row" style="font-size:11px;font-weight:700;">
-                  <span>CODEX</span><span class="mono" id="codexPct">62% · 1.14M</span>
+              <div class="box col usage-quota">
+                <div class="row">
+                  <span>CODEX</span><span class="mono" id="quotaCodex">5h:-- 周:--</span>
                 </div>
-                <div class="bar-track"><div class="bar-fill" id="codexBar" style="width:62%;"></div></div>
-                <div class="row" style="font-size:11px;font-weight:700;">
-                  <span>ANTIGRAVITY</span><span class="mono" id="agPct">38% · 0.70M</span>
+                <div class="bar-track"><div class="bar-fill" id="quotaCodexBar" style="width:0"></div></div>
+                <div class="row">
+                  <span>AGY</span><span class="mono" id="quotaAg">5h:-- 周:--</span>
                 </div>
-                <div class="bar-track"><div class="bar-fill" id="agBar" style="width:38%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" id="quotaAgBar" style="width:0"></div></div>
               </div>
             </div>
 
@@ -609,7 +727,7 @@
           <!-- PAGE 3: MARKET -->
           <div class="page market-page">
             <div class="row market-heading" style="font-size:11px;font-weight:700;">
-              <span>自选行情（反白=涨 · * 缓存 · 点按看分时）</span>
+              <span>实时期货 · 买一/卖一 · 点按看5mK线</span>
               <span class="mono" id="mktTime">16:28</span>
             </div>
             <div class="mkt-table" id="mktTable"></div>
@@ -626,37 +744,99 @@
             <span class="io-note">3.3V · IO 操作预览</span>
             <div id="ioRows"></div>
           </div>
+
+          <div class="page music-page">
+            <div class="box row music-meta">
+              <div>
+                <div class="bold music-title" id="musicTitle"></div>
+                <div id="musicArtist"></div>
+              </div>
+              <div class="bold">
+                <div>蓝牙已连接（模拟）</div>
+                <div class="mono" id="musicTime"></div>
+              </div>
+            </div>
+            <div class="music-lyrics" aria-label="歌词">
+              <div id="musicPrevious"></div>
+              <div class="current" id="musicCurrent"></div>
+              <div id="musicNext"></div>
+            </div>
+            <div class="row music-status">
+              <span id="musicSource"></span>
+              <span id="musicPlayback"></span>
+              <span id="musicVolume" class="mono">音量 50%</span>
+            </div>
+            <div class="music-controls" id="musicControls">
+              <button type="button" class="screen-button" data-command="previous">上一曲</button>
+              <button type="button" class="screen-button" data-command="play">播放暂停</button>
+              <button type="button" class="screen-button" data-command="next">下一曲</button>
+              <button type="button" class="screen-button" data-command="quieter">音-</button>
+              <button type="button" class="screen-button" data-command="louder">音+</button>
+            </div>
+          </div>
         </div>
       </div>
 
       <!-- Market Detail Overlay -->
-      <div class="mkt-detail" id="mktDetail">
+      <div class="mkt-detail" id="mktDetail" role="dialog" aria-labelledby="mdSym">
         <div class="row">
           <div>
-            <div class="bold" style="font-size:18px;" id="mdSym">NVDA</div>
-            <div class="bold" style="font-size:11px;" id="mdName">NVIDIA Corp.</div>
+            <div class="bold" style="font-size:18px;" id="mdSym"></div>
+            <div class="bold" style="font-size:11px;" id="mdSource"></div>
           </div>
           <div style="text-align:right;">
-            <div class="bold mono" style="font-size:20px;" id="mdPrice">142.85</div>
-            <div class="mkt-chg up mono" id="mdChg">+2.45%</div>
+            <div class="bold mono" style="font-size:20px;" id="mdPrice"></div>
+            <div class="mkt-chg mono" id="mdChg"></div>
           </div>
         </div>
-        <canvas id="mdCanvas" width="380" height="125" style="border:2px solid #111512;background:#dce2d8;"></canvas>
+        <div class="mkt-chart">
+          <canvas id="mdCanvas" width="376" height="146" role="img" aria-label="5 分钟阴阳蜡烛图"></canvas>
+          <span class="mkt-chart-status" id="mdChartStatus" role="status"></span>
+        </div>
         <div class="row" style="font-size:11px;font-weight:700;">
-          <span class="mono" id="mdRange">H: 144.10 · L: 139.20 · VOL: 38.2M</span>
-          <span class="box-inv clickable" id="mdClose" style="padding:2px 8px;">✕ 返回列表</span>
+          <span class="mono" id="mdRange"></span>
+          <button type="button" class="box-inv clickable mkt-close" id="mdClose">关闭</button>
         </div>
       </div>
+
+      <section class="wifi-dialog" id="wifiDialog" role="dialog" aria-labelledby="wifiTitle" hidden>
+        <div class="row">
+          <h2 id="wifiTitle">Wi-Fi 配网 · 2.4 GHz</h2>
+          <div>
+            <button type="button" class="screen-button" id="wifiScan">扫描</button>
+            <button type="button" class="screen-button" id="wifiClose">关闭</button>
+          </div>
+        </div>
+        <div id="wifiScanPane">
+          <div class="wifi-status" id="wifiScanStatus" role="status"></div>
+          <div class="wifi-networks" id="wifiNetworks"></div>
+        </div>
+        <form id="wifiConnectForm" autocomplete="off" hidden>
+          <div class="row wifi-status">
+            <strong id="wifiSelected"></strong>
+            <span id="wifiConnectStatus" role="status"></span>
+          </div>
+          <div id="wifiPasswordPane">
+            <input type="password" id="wifiPassword" class="wifi-password" aria-label="Wi-Fi 密码" placeholder="Wi-Fi 密码" maxlength="64" autocomplete="off" spellcheck="false" />
+            <div class="wifi-keyboard" id="wifiKeyboard" role="group" aria-label="Wi-Fi 软键盘"></div>
+          </div>
+          <div class="row">
+            <button type="button" class="screen-button" id="wifiBack">返回列表</button>
+            <button type="submit" class="screen-button" id="wifiConnect">连接</button>
+          </div>
+        </form>
+      </section>
 
       <!-- Bottom Nav Bar (22px) -->
       <div class="nav-bar">
         <div class="nav-tabs" id="navTabs">
-          <span class="nav-tab active" data-idx="0">1 时钟</span>
-          <span class="nav-tab" data-idx="1">2 AI</span>
-          <span class="nav-tab" data-idx="2">3 用量</span>
-          <span class="nav-tab" data-idx="3">4 期货</span>
-          <span class="nav-tab" data-idx="4">5 电脑</span>
-          <span class="nav-tab" data-idx="5">6 IO</span>
+          <button type="button" class="nav-tab active" data-idx="0" aria-current="page">1首页</button>
+          <button type="button" class="nav-tab" data-idx="1">2AI</button>
+          <button type="button" class="nav-tab" data-idx="2">3用量</button>
+          <button type="button" class="nav-tab" data-idx="3">4行情</button>
+          <button type="button" class="nav-tab" data-idx="4">5电脑</button>
+          <button type="button" class="nav-tab" data-idx="5">6IO</button>
+          <button type="button" class="nav-tab" data-idx="6">7音乐</button>
         </div>
       </div>
     </div>
@@ -703,29 +883,47 @@
 </div>
 
 <div class="hint">
-  交互提示：在 400×300 屏幕区域内 <strong>按住鼠标左右拖动</strong> 模拟触摸滑屏；<strong>点按</strong> 底部标签、首页卡片、AI 卡片、用量切换（今日/本月）或任意股票行可查看交互效果。
+  左右拖动屏幕或点按底部标签切页。点按顶栏 WiFi 体验配网，点按「7音乐」体验歌曲遥控和滚动歌词。
 </div>
 
 <script>
-const PAGE_NAMES = ["HOME", "AI LIVE", "USAGE", "MARKET", "PC", "EXT IO"];
+const PAGE_NAMES = ["HOME", "AI LIVE", "USAGE", "MARKET", "PC", "EXT IO", "MUSIC"];
 const POLL_INTERVAL_MS = 1000;
 let currentPage = 0;
 let usageMode = "today";
 let wifiOnline = true;
 
+const el = id => document.getElementById(id);
+const put = (id, text) => { el(id).textContent = text; };
 const track = document.getElementById("track");
 const sbPage = document.getElementById("sbPage");
 const navTabs = Array.from(document.querySelectorAll(".nav-tab"));
 const mktDetail = document.getElementById("mktDetail");
+const wifiDialog = el("wifiDialog");
+const wifiPassword = el("wifiPassword");
+const wifiConnectForm = el("wifiConnectForm");
+let wifiSsid = "";
 
-function goPage(idx) {
-  currentPage = (idx + PAGE_NAMES.length) % PAGE_NAMES.length;
-  mktDetail.classList.remove("open");
-  track.style.transform = `translateX(${-currentPage * 400}px)`;
-  sbPage.textContent = PAGE_NAMES[currentPage];
-  navTabs.forEach((t, i) => t.classList.toggle("active", i === currentPage));
+function renderActivePage() {
+  [...track.children].forEach((page, i) => { page.inert = i !== currentPage || !wifiDialog.hidden; });
+  navTabs.forEach((tab, i) => {
+    tab.classList.toggle("active", i === currentPage);
+    if (i === currentPage) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  });
 }
 
+function goPage(idx) {
+  closeWifiDialog();
+  currentPage = (idx + PAGE_NAMES.length) % PAGE_NAMES.length;
+  closeMarketDetail();
+  track.style.transform = `translateX(${-currentPage * 400}px)`;
+  sbPage.textContent = PAGE_NAMES[currentPage];
+  renderActivePage();
+  if (PAGE_NAMES[currentPage] === "MUSIC" && musicIndex < 0) changeMusicTrack(0);
+}
+
+renderActivePage();
 navTabs.forEach(t => t.addEventListener("click", () => goPage(Number(t.dataset.idx))));
 document.getElementById("btnUserKey").addEventListener("click", () => goPage(currentPage + 1));
 document.getElementById("sbAiPill").addEventListener("click", () => goPage(1));
@@ -735,7 +933,8 @@ document.getElementById("jumpMarket").addEventListener("click", () => goPage(3))
 // Drag / swipe simulation on 400x300 screen
 const rlcd = document.getElementById("rlcd");
 let dragStartX = null;
-rlcd.addEventListener("pointerdown", e => { dragStartX = e.clientX; });
+rlcd.addEventListener("pointerdown", e => { dragStartX = wifiDialog.hidden ? e.clientX : null; });
+rlcd.addEventListener("pointercancel", () => { dragStartX = null; });
 rlcd.addEventListener("pointerup", e => {
   if (dragStartX === null) return;
   const dx = e.clientX - dragStartX;
@@ -744,6 +943,160 @@ rlcd.addEventListener("pointerup", e => {
     if (dx < 0 && currentPage < PAGE_NAMES.length - 1) goPage(currentPage + 1);
     if (dx > 0 && currentPage > 0) goPage(currentPage - 1);
   }
+});
+
+const wifiAccessPoints = [
+  {ssid: "Guest", rssi: -65, secured: false},
+  {ssid: "Desk-2.4G", rssi: -34, secured: true},
+  {ssid: "Home-IoT", rssi: -53, secured: true},
+  {ssid: "Studio", rssi: -59, secured: true},
+  {ssid: "Meeting", rssi: -75, secured: true},
+  {ssid: "RLCD-Lab", rssi: -43, secured: true},
+  {ssid: "Office", rssi: -71, secured: true},
+  {ssid: "Mesh-24", rssi: -80, secured: true},
+  {ssid: "Workshop", rssi: -85, secured: true}
+];
+let wifiSelected = null;
+let wifiKeyLayout = "letters";
+
+function showWifiScanPane() {
+  wifiSelected = null;
+  wifiPassword.value = "";
+  wifiConnectForm.hidden = true;
+  el("wifiScanPane").hidden = false;
+}
+
+function closeWifiDialog(restoreFocus = false) {
+  if (wifiDialog.hidden) return;
+  showWifiScanPane();
+  wifiDialog.hidden = true;
+  el("sbWifi").setAttribute("aria-expanded", "false");
+  renderActivePage();
+  if (restoreFocus) el("sbWifi").focus();
+}
+
+el("sbWifi").addEventListener("click", () => {
+  if (!wifiDialog.hidden) {
+    closeWifiDialog(true);
+    return;
+  }
+  closeMarketDetail();
+  wifiDialog.hidden = false;
+  el("sbWifi").setAttribute("aria-expanded", "true");
+  renderActivePage();
+  (el("wifiScan").disabled ? el("wifiClose") : el("wifiScan")).focus();
+});
+el("wifiClose").addEventListener("click", () => closeWifiDialog(true));
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !wifiDialog.hidden) closeWifiDialog(true);
+});
+put("wifiScanStatus", "点按「扫描」查找附近网络");
+
+function buildWifiKeyboard() {
+  let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"].map(row => [...row]);
+  if (wifiKeyLayout === "caps") rows = rows.map(row => row.map(key => key.toUpperCase()));
+  if (wifiKeyLayout === "symbols") {
+    rows = ["1234567890", "!@#$%^&*()", '-_=+[]{}|\\', ';:\'",.<>/?~'].map(row => [...row]);
+  }
+  rows.push([wifiKeyLayout === "symbols" ? "ABC" : "123", "⇧", " ", "⌫"]);
+  el("wifiKeyboard").replaceChildren(...rows.map(keys => {
+    const row = document.createElement("div");
+    row.className = "wifi-keys";
+    for (const key of keys) {
+      const button = document.createElement("button");
+      button.className = "screen-button";
+      button.type = "button";
+      button.dataset.key = key;
+      button.textContent = key === " " ? "空格" : key;
+      if (key === "⇧") {
+        button.setAttribute("aria-label", "切换大小写");
+        button.setAttribute("aria-pressed", wifiKeyLayout === "caps");
+      }
+      if (key === "⌫") button.setAttribute("aria-label", "删除");
+      row.append(button);
+    }
+    return row;
+  }));
+}
+
+el("wifiKeyboard").addEventListener("pointerdown", event => event.preventDefault());
+el("wifiKeyboard").addEventListener("click", event => {
+  const key = event.target.closest("button")?.dataset.key;
+  if (!key) return;
+  if (key === "ABC" || key === "123" || key === "⇧") {
+    wifiKeyLayout = key === "123" ? "symbols"
+      : key === "⇧" && wifiKeyLayout !== "caps" ? "caps" : "letters";
+    buildWifiKeyboard();
+  } else {
+    const {selectionStart: start, selectionEnd: end, value} = wifiPassword;
+    if (key === "⌫") wifiPassword.setRangeText("", start === end ? Math.max(0, start - 1) : start, end, "end");
+    else if (value.length - (end - start) < wifiPassword.maxLength) wifiPassword.setRangeText(key, start, end, "end");
+  }
+  wifiPassword.focus();
+});
+
+function selectWifiNetwork(ap) {
+  wifiSelected = ap;
+  el("wifiScanPane").hidden = true;
+  wifiConnectForm.hidden = false;
+  el("wifiPasswordPane").hidden = !ap.secured;
+  put("wifiSelected", ap.ssid);
+  put("wifiConnectStatus", ap.secured ? "" : "开放网络");
+  wifiKeyLayout = "letters";
+  buildWifiKeyboard();
+  (ap.secured ? wifiPassword : el("wifiConnect")).focus();
+}
+
+el("wifiScan").addEventListener("click", () => {
+  const scan = el("wifiScan");
+  const networks = el("wifiNetworks");
+  showWifiScanPane();
+  scan.disabled = true;
+  networks.replaceChildren();
+  put("wifiScanStatus", "正在扫描…");
+  setTimeout(() => {
+    const aps = [...wifiAccessPoints].sort((a, b) => b.rssi - a.rssi).slice(0, 8);
+    networks.replaceChildren(...aps.map(ap => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "row screen-button wifi-network";
+      const name = document.createElement("span");
+      name.textContent = ap.ssid;
+      const signal = document.createElement("span");
+      signal.textContent = ap.rssi + " dBm";
+      button.append(name, signal);
+      button.addEventListener("click", () => selectWifiNetwork(ap));
+      return button;
+    }));
+    put("wifiScanStatus", "扫描完成 · " + aps.length + " 个网络");
+    scan.disabled = false;
+  }, 350);
+});
+el("wifiBack").addEventListener("click", () => {
+  showWifiScanPane();
+  el("wifiScan").focus();
+});
+wifiConnectForm.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!wifiSelected) return;
+  const {ssid, secured} = wifiSelected;
+  const password = wifiPassword.value;
+  if (secured && !/^(?:[\x20-\x7e]{8,63}|[0-9a-fA-F]{64})$/.test(password)) {
+    put("wifiConnectStatus", "请输入 8–63 位密码或 64 位十六进制密钥");
+    wifiPassword.focus();
+    return;
+  }
+  const scan = el("wifiScan");
+  scan.disabled = true;
+  showWifiScanPane();
+  el("wifiNetworks").replaceChildren();
+  put("wifiScanStatus", "正在连接 " + ssid + "…");
+  setTimeout(() => {
+    wifiSsid = ssid;
+    setDemoWifi(true);
+    put("wifiScanStatus", "已连接 " + ssid + "（模拟）");
+    scan.disabled = false;
+  }, 500);
 });
 
 // Clock tick
@@ -766,8 +1119,6 @@ const USAGE_DATA = {
     lbl: "今日总计 (点按切本月)",
     tok: "1.84M tok",
     cost: "≈ $6.42 USD",
-    cPct: 62, cTxt: "62% · 1.14M",
-    aPct: 38, aTxt: "38% · 0.70M",
     peak: "Peak 3.1M",
     bars: [
       {d:"三", v:48}, {d:"四", v:72}, {d:"五", v:95}, {d:"六", v:34},
@@ -778,8 +1129,6 @@ const USAGE_DATA = {
     lbl: "本月累计 (点按切今日)",
     tok: "42.6M tok",
     cost: "≈ $148.9 USD",
-    cPct: 58, cTxt: "58% · 24.7M",
-    aPct: 42, aTxt: "42% · 17.9M",
     peak: "日均 5.3M",
     bars: [
       {d:"W1", v:65}, {d:"W2", v:88}, {d:"W3", v:74}, {d:"W4", v:96},
@@ -787,15 +1136,25 @@ const USAGE_DATA = {
     ]
   }
 };
+const demoQuota = {
+  codex: {h5_pct: null, week_pct: 92},
+  antigravity: {h5_pct: 87, week_pct: 61}
+};
+
+function renderQuota(quota) {
+  const format = percentage => percentage == null ? "--" : `${percentage}%`;
+  for (const [id, entry] of [["quotaCodex", quota?.codex], ["quotaAg", quota?.antigravity]]) {
+    const {h5_pct, week_pct} = entry ?? {};
+    put(id, `5h:${format(h5_pct)} 周:${format(week_pct)}`);
+    el(id + "Bar").style.width = `${Math.max(0, Math.min(100, week_pct ?? h5_pct ?? 0))}%`;
+  }
+}
+
 function renderUsage() {
   const u = USAGE_DATA[usageMode];
   document.getElementById("usagePeriodLbl").textContent = u.lbl;
   document.getElementById("usageTokens").textContent = u.tok;
   document.getElementById("usageCost").textContent = u.cost;
-  document.getElementById("codexPct").textContent = u.cTxt;
-  document.getElementById("codexBar").style.width = u.cPct + "%";
-  document.getElementById("agPct").textContent = u.aTxt;
-  document.getElementById("agBar").style.width = u.aPct + "%";
   document.getElementById("usagePeak").textContent = u.peak;
   const wrap = document.getElementById("sparkBars");
   wrap.innerHTML = u.bars.map(b =>
@@ -808,79 +1167,158 @@ document.getElementById("toggleUsagePeriod").addEventListener("click", () => {
   renderUsage();
 });
 
-// Market rows & 1-bit mini chart
+// Market rows and on-demand 5-minute candles
+const KLINE_LIMIT = 28;
 const FUTURES_NAMES = {
   NQ: "纳指期", ES: "标普期", BTC: "比特币期", GC: "纽约黄金",
   HSI: "恒指期", IF: "沪深300期", IM: "中证1000期"
 };
 const demoQuotes = [
-  ["NQ", "+0.82%", [21310, 21400, 21390, 21486]],
-  ["ES", "+0.41%", [6020, 6033, 6027, 6045]],
-  ["BTC", "-0.64%", [99100, 98500, 98750, 98420]],
-  ["GC", "+0.36%", [2650, 2661, 2657, 2664]],
-  ["HSI", "-0.23%", [20100, 20060, 20088, 20054]],
-  ["IF", "+0.54%", [3961, 3973, 3968, 3982.4]],
-  ["IM", "-0.18%", [6010, 5998, 6004, 5999.2]]
-].map(([sym, chg, pts]) => ({
-  sym, name: FUTURES_NAMES[sym], chg, pts, up: chg.startsWith("+"),
-  price: pts.at(-1).toFixed(2), high: Math.max(...pts).toFixed(2),
-  low: Math.min(...pts).toFixed(2)
+  ["NQ", "+0.82%", 21486, 21485.75, 21486.25],
+  ["ES", "+0.41%", 6045, 6044.75, 6045.25],
+  ["BTC", "-0.64%", 98420, 98415, 98425],
+  ["GC", "+0.36%", 2664, 2663.9, 2664.1],
+  ["HSI", "-0.23%", 20054, 20053, 20055],
+  ["IF", "+0.54%", 3982.4, 3982.2, 3982.6],
+  ["IM", "-0.18%", 5999.2, 5999, 5999.4]
+].map(([sym, chg, price, bid, ask]) => ({
+  sym, name: FUTURES_NAMES[sym], chg, up: chg.startsWith("+"), price: price.toFixed(2), bid, ask
 }));
 const mktTable = document.getElementById("mktTable");
+const chartCanvas = el("mdCanvas");
+const chartContext = chartCanvas.getContext("2d");
+let detailSymbol = null;
+let klineRequest = null;
 
 function renderMarketRows(quotes) {
+  const bookPrice = value => value.toFixed(2).replace(/0$/, "");
   mktTable.replaceChildren(...quotes.map(q => {
     const row = document.createElement("div");
     row.className = "mkt-row";
-    [q.sym + (q.stale ? " *" : ""), q.name, q.price, q.chg].forEach((value, i) => {
+    const hasBook = q.has_book !== false && Number.isFinite(q.bid) && q.bid > 0 &&
+      Number.isFinite(q.ask) && q.ask > 0;
+    const price = hasBook ? `${bookPrice(q.bid)}/${bookPrice(q.ask)}` : q.price;
+    [q.sym + (q.stale ? " *" : ""), q.name, price, q.chg].forEach((value, i) => {
       const cell = document.createElement("span");
       cell.textContent = value;
-      if (i === 2) {
-        cell.style.textAlign = "right";
-        cell.className = "mono";
-      }
+      if (i === 2) cell.className = "mkt-price mono";
       if (i === 3) cell.className = "mkt-chg mono" + (q.up ? " up" : "");
       row.appendChild(cell);
     });
-    row.addEventListener("click", () => openStockDetail(q));
+    row.addEventListener("click", () => openMarketDetail(q));
     return row;
   }));
 }
 renderMarketRows(demoQuotes);
 
-function openStockDetail(s) {
-  document.getElementById("mdSym").textContent = s.sym;
-  document.getElementById("mdName").textContent = s.name + (s.stale ? " · 缓存 / 暂无" : "");
-  document.getElementById("mdPrice").textContent = s.price;
-  const chg = document.getElementById("mdChg");
-  chg.textContent = s.chg;
-  chg.className = "mkt-chg mono " + (s.up ? "up" : "");
-  document.getElementById("mdRange").textContent = `H: ${s.high} · L: ${s.low}`;
-  const c = document.getElementById("mdCanvas");
-  const ctx = c.getContext("2d");
-  ctx.clearRect(0, 0, c.width, c.height);
-  const min = Math.min(...s.pts), max = Math.max(...s.pts), span = (max - min) || 1;
-  // Dashed baseline
-  ctx.strokeStyle = "#111512";
-  ctx.lineWidth = 1;
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
-  ctx.moveTo(0, c.height * 0.5);
-  ctx.lineTo(c.width, c.height * 0.5);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  // Bold 1-bit polyline
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  s.pts.forEach((v, i) => {
-    const x = 14 + (i / (Math.max(1, s.pts.length - 1))) * (c.width - 28);
-    const y = c.height - 16 - ((v - min) / span) * (c.height - 32);
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+function demoCandles(quote) {
+  const price = Number(quote.price);
+  const drift = price * (quote.up ? 0.00032 : -0.00032);
+  const variation = price * 0.003;
+  const round = value => Number(value.toFixed(2));
+  let previousClose = round(price - KLINE_LIMIT * drift);
+  return Array.from({length: KLINE_LIMIT}, (_, i) => {
+    const minutes = 12 * 60 + 40 + i * 5;
+    const t = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+    const remaining = KLINE_LIMIT - i - 1;
+    const o = previousClose;
+    const c = round(price + remaining * (Math.sin(i * 0.9) * variation / KLINE_LIMIT - drift));
+    const h = round(Math.max(o, c) + variation * (0.08 + i % 4 * 0.04));
+    const l = round(Math.min(o, c) - variation * (0.08 + i % 3 * 0.04));
+    previousClose = c;
+    return {t, o, h, l, c};
   });
-  ctx.stroke();
-  mktDetail.classList.add("open");
 }
-document.getElementById("mdClose").addEventListener("click", () => mktDetail.classList.remove("open"));
+
+function drawCandles(candles, source, stale = false) {
+  const {width, height} = chartCanvas;
+  const ctx = chartContext;
+  ctx.clearRect(0, 0, width, height);
+  if (!candles.length) {
+    put("mdSource", "");
+    put("mdRange", "高 -- · 低 --");
+    put("mdChartStatus", "5min K线暂无数据");
+    return;
+  }
+
+  const high = Math.max(...candles.map(candle => candle.h));
+  const low = Math.min(...candles.map(candle => candle.l));
+  const y = price => high === low ? Math.floor(height / 2)
+    : 8 + Math.round((high - price) / (high - low) * (height - 17));
+  const step = (width - 16) / candles.length;
+  const halfBody = Math.min(4, Math.max(1, Math.floor((step - 4) / 2)));
+  const bodyWidth = halfBody * 2 + 1;
+  ctx.fillStyle = getComputedStyle(mktDetail).color;
+  candles.forEach(({o, h, l, c}, index) => {
+    const x = 8 + Math.floor((index + 0.5) * step);
+    const top = Math.min(y(o), y(c));
+    const bodyHeight = Math.abs(y(o) - y(c)) + 1;
+    const left = x - halfBody;
+    ctx.fillRect(x, y(h), 1, y(l) - y(h) + 1);
+    ctx.fillRect(left, top, bodyWidth, bodyHeight);
+    if (c >= o && bodyHeight > 2) ctx.clearRect(left + 1, top + 1, bodyWidth - 2, bodyHeight - 2);
+  });
+  const timeRange = candles.length === 1 ? candles[0].t : `${candles[0].t}–${candles.at(-1).t}`;
+  put("mdChartStatus", "");
+  put("mdSource", `${source} · ${timeRange}${stale ? " · 缓存" : ""}`);
+  put("mdRange", `高 ${high.toFixed(2)} · 低 ${low.toFixed(2)}`);
+}
+
+function renderDetailQuote(quote) {
+  put("mdSym", `${quote.sym} · 5min K线`);
+  put("mdPrice", quote.price);
+  put("mdChg", quote.chg);
+  el("mdChg").classList.toggle("up", quote.up);
+}
+
+function cancelKlineRequest() {
+  klineRequest?.abort();
+  klineRequest = null;
+}
+
+function closeMarketDetail() {
+  cancelKlineRequest();
+  detailSymbol = null;
+  mktDetail.classList.remove("open");
+}
+
+async function openMarketDetail(quote) {
+  cancelKlineRequest();
+  detailSymbol = quote.sym;
+  renderDetailQuote(quote);
+  mktDetail.classList.add("open");
+  if (!liveBridge || fallback) {
+    drawCandles(demoCandles(quote), "演示");
+    return;
+  }
+
+  chartContext.clearRect(0, 0, chartCanvas.width, chartCanvas.height);
+  put("mdSource", "");
+  put("mdRange", "高 -- · 低 --");
+  put("mdChartStatus", "加载 5min K线...");
+  const controller = new AbortController();
+  klineRequest = controller;
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  const query = new URLSearchParams({symbol: quote.sym, interval: "5m", limit: KLINE_LIMIT});
+  try {
+    const response = await fetch(`/api/v1/kline?${query}`, {cache: "no-store", signal: controller.signal});
+    if (!response.ok) throw new Error(`Kline HTTP ${response.status}`);
+    const series = await response.json();
+    if (series.symbol !== quote.sym || series.interval !== "5m" || !Array.isArray(series.candles)) {
+      throw new Error("Invalid candle series");
+    }
+    const candles = series.candles.filter(({t, o, h, l, c}) => typeof t === "string" &&
+      [o, h, l, c].every(Number.isFinite) && l <= Math.min(o, c) && h >= Math.max(o, c)).slice(-KLINE_LIMIT);
+    const source = series.source === "sina" ? "新浪" : series.source === "yahoo" ? "Yahoo" : "K线";
+    if (klineRequest === controller) drawCandles(candles, source, series.stale);
+  } catch {
+    if (klineRequest === controller) put("mdChartStatus", "5min K线获取失败");
+  } finally {
+    clearTimeout(timeout);
+    if (klineRequest === controller) klineRequest = null;
+  }
+}
+el("mdClose").addEventListener("click", closeMarketDetail);
 
 // External simulator controls
 document.querySelectorAll("[data-scale]").forEach(btn => {
@@ -914,17 +1352,28 @@ document.querySelectorAll("[data-ai]").forEach(btn => {
   });
 });
 
-document.querySelectorAll("[data-wifi]").forEach(btn => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll("[data-wifi]").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
-    wifiOnline = btn.dataset.wifi === "online";
-    document.getElementById("sbWifi").textContent = wifiOnline ? "WiFi:OK" : "OFFLINE";
-    document.getElementById("ntpTag").textContent = wifiOnline ? "NTP" : "RTC";
-    document.getElementById("pcSyncLine").textContent = wifiOnline
-      ? "PC Bridge: 192.168.1.28:8765 · 1s 轮询"
-      : "PC 离线：已保留本地 RTC 时钟与 SHTC3 温湿度";
+function renderWifiStatus(bridgeOnline) {
+  const online = wifiSsid ? wifiOnline : bridgeOnline;
+  put("sbWifi", online ? "WiFi正常" : "WiFi断开");
+  el("sbWifi").title = online && wifiSsid ? "已连接 " + wifiSsid + "（模拟）" : "点按进行 Wi-Fi 配网";
+}
+
+function setDemoWifi(online) {
+  wifiOnline = online;
+  document.querySelectorAll("[data-wifi]").forEach(button => {
+    button.classList.toggle("active", (button.dataset.wifi === "online") === online);
   });
+  renderWifiStatus(online);
+  if (!liveBridge) {
+    put("ntpTag", online ? "NTP" : "RTC");
+    put("pcSyncLine", online
+      ? "PC Bridge: 192.168.1.28:8765 · 1s 轮询"
+      : "PC 离线：已保留本地 RTC 时钟与 SHTC3 温湿度");
+  }
+}
+
+document.querySelectorAll("[data-wifi]").forEach(btn => {
+  btn.addEventListener("click", () => setDemoWifi(btn.dataset.wifi === "online"));
 });
 
 document.querySelectorAll("[data-light]").forEach(btn => {
@@ -935,8 +1384,6 @@ document.querySelectorAll("[data-light]").forEach(btn => {
   });
 });
 
-const el = id => document.getElementById(id);
-const put = (id, text) => { el(id).textContent = text; };
 const demoUsage = {...USAGE_DATA};
 const demoRows = [...mktTable.children];
 const demoIds = ["outTemp","outSub","agTag","agTitle","agMeta"];
@@ -946,12 +1393,118 @@ const roomLabels = [...room.querySelectorAll(".env-val,.env-sub")];
 const roomDemo = roomLabels.map(node => node.textContent);
 const cityLabel = el("btnWeatherRefresh").querySelector(".env-label");
 const demoCity = cityLabel.textContent;
-const demoBattery = el("sbBat").textContent;
+const demoBattery = 86;
 const bridgeBadge = el("pcSyncLine").nextElementSibling;
 const hosted = /^https?:$/.test(location.protocol);
 let generation = 0;
 let bridgeClock = null;
 let fallback = false;
+let liveBridge = false;
+
+const musicTracks = [
+  {title: "平凡之路", artist: "朴树", lines: [
+    {ms: 0, text: "桌边亮起一行字"}, {ms: 3000, text: "时钟走过下一秒"},
+    {ms: 6500, text: "窗外风吹过街角"}, {ms: 10000, text: "手边的光慢慢移动"}
+  ]},
+  {title: "夜空中最亮的星", artist: "逃跑计划", lines: [
+    {ms: 0, text: "夜色落在窗台"}, {ms: 2800, text: "街灯和树影一起摇晃"},
+    {ms: 6000, text: "隔着玻璃看见街道"}, {ms: 9400, text: "远处还有一扇亮着的窗"}
+  ]}
+];
+let musicIndex = -1;
+let musicLines = [];
+let musicDuration = 14000;
+let musicStarted = null;
+let musicOffset = 0;
+let musicVolume = 50;
+let lyricsRequest = null;
+
+function musicElapsed() {
+  return musicOffset + (musicStarted === null ? 0 : performance.now() - musicStarted);
+}
+
+function renderMusic() {
+  const elapsed = musicElapsed();
+  const seconds = Math.floor(elapsed / 1000);
+  const index = musicLines.findLastIndex(line => line.ms <= elapsed);
+  put("musicTime", Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0"));
+  put("musicPrevious", musicLines[index - 1]?.text ?? "");
+  put("musicCurrent", musicLines[index]?.text ?? (musicLines.length ? "等待歌词…" : "暂无歌词"));
+  put("musicNext", musicLines[index + 1]?.text ?? "");
+  put("musicPlayback", musicStarted === null ? "已暂停" : "播放中");
+}
+
+async function loadMusicLyrics() {
+  lyricsRequest?.abort();
+  lyricsRequest = null;
+  const track = musicTracks[musicIndex];
+  musicLines = track.lines;
+  musicDuration = Math.max(musicDuration, 14000);
+  put("musicSource", "演示歌词");
+  renderMusic();
+  if (!liveBridge) return;
+
+  const controller = new AbortController();
+  lyricsRequest = controller;
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  const query = new URLSearchParams({title: track.title, artist: track.artist});
+  try {
+    const response = await fetch("/api/v1/lyrics?" + query, {signal: controller.signal});
+    if (!response.ok) return;
+    const result = await response.json();
+    if (lyricsRequest !== controller || !Array.isArray(result.lines)) return;
+    const lines = result.lines.filter(line => line && Number.isFinite(line.ms) && line.ms >= 0 &&
+      typeof line.text === "string" && line.text.length).sort((a, b) => a.ms - b.ms);
+    if (!lines.length) return;
+    musicLines = lines;
+    musicDuration = Math.max(musicDuration, lines.at(-1).ms + 4000);
+    put("musicSource", "网易云歌词");
+    renderMusic();
+  } catch {
+    // Keep the timed demo lyrics available offline.
+  } finally {
+    clearTimeout(timeout);
+    if (lyricsRequest === controller) lyricsRequest = null;
+  }
+}
+
+function changeMusicTrack(index) {
+  const shouldPlay = musicIndex < 0 || musicStarted !== null;
+  musicIndex = (index + musicTracks.length) % musicTracks.length;
+  musicOffset = 0;
+  musicStarted = shouldPlay ? performance.now() : null;
+  musicDuration = 14000;
+  put("musicTitle", musicTracks[musicIndex].title);
+  put("musicArtist", musicTracks[musicIndex].artist);
+  loadMusicLyrics();
+}
+
+el("musicControls").addEventListener("click", event => {
+  const command = event.target.closest("button")?.dataset.command;
+  if (command === "previous") changeMusicTrack(musicIndex - 1);
+  if (command === "next") changeMusicTrack(musicIndex + 1);
+  if (command === "play") {
+    musicOffset = musicElapsed();
+    musicStarted = musicStarted === null ? performance.now() : null;
+    renderMusic();
+  }
+  if (command === "quieter" || command === "louder") {
+    musicVolume = Math.min(100, Math.max(0, musicVolume + (command === "quieter" ? -5 : 5)));
+    put("musicVolume", "音量 " + musicVolume + "%");
+  }
+});
+setInterval(() => {
+  if (musicStarted === null) return;
+  if (musicElapsed() >= musicDuration) changeMusicTrack(musicIndex + 1);
+  else if (PAGE_NAMES[currentPage] === "MUSIC") renderMusic();
+}, 200);
+
+function renderBattery(percentage) {
+  const known = Number.isFinite(percentage) && percentage >= 0;
+  const level = known ? Math.min(100, Math.round(percentage)) : 0;
+  put("sbBat", known ? `${level}%` : "--");
+  el("sbBatFill").style.width = `${level}%`;
+}
 
 const demoPc = {cpu_pct: 27.5, mem_pct: 60, mem_used_gb: 19.2, mem_total_gb: 32,
   disk_pct: 72.4, disk_free_gb: 138, uptime_min: 515};
@@ -1015,19 +1568,21 @@ function restoreDemo() {
   demoIds.forEach((id, i) => put(id, demoValues[i]));
   roomLabels.forEach((node, i) => { node.textContent = roomDemo[i]; });
   cityLabel.textContent = demoCity;
-  put("sbBat", demoBattery);
+  renderBattery(demoBattery);
   for (const key of ["ai", "wifi"]) {
     document.querySelector(`[data-${key}].active`).dispatchEvent(new Event("click"));
   }
   el("cardAg").classList.remove("highlight");
   Object.assign(USAGE_DATA, demoUsage);
   renderUsage();
+  renderQuota(demoQuota);
   mktTable.replaceChildren(...demoRows);
   homeQuoteNodes.forEach((node,i) => { node.textContent = homeQuoteDemo[i]; });
-  mktDetail.classList.remove("open");
+  const selected = demoQuotes.find(quote => quote.sym === detailSymbol);
+  if (selected) openMarketDetail(selected);
 }
 
-function renderLive(s) {
+function renderLive(s, reconnecting) {
   const {clock, weather, indoor, device, ai_status, ai_usage, market, pc} = s;
   renderPc(pc);
   const localTime = Date.parse(`${clock.date}T${clock.time}Z`);
@@ -1039,7 +1594,7 @@ function renderLive(s) {
     `${weather.low_c}~${weather.high_c}° · 湿度 ${weather.humidity_pct}%${weather.stale ? " · 缓存" : ""}`);
   roomLabels[0].textContent = indoor.temp_c == null ? "--°C" : `${indoor.temp_c}°C`;
   roomLabels[1].textContent = indoor.humidity_pct == null ? "SHTC3 未连接" : `湿度 ${indoor.humidity_pct}%`;
-  put("sbBat", device.battery_pct == null ? "BAT --" : `BAT ${device.battery_pct}%`);
+  renderBattery(device.battery_pct);
 
   const active = a => ["RUNNING","WAIT_INPUT"].includes(a.state);
   for (const [prefix, agent, card] of [["codex",ai_status.codex,"cardCodex"],["ag",ai_status.antigravity,"cardAg"]]) {
@@ -1062,21 +1617,19 @@ function renderLive(s) {
     const u = ai_usage[mode];
     USAGE_DATA[mode] = {
       lbl:demoUsage[mode].lbl,tok:count.format(u.tokens)+" tok",cost:"$"+u.cost_usd.toFixed(2)+" USD",
-      cPct:u.codex_pct,aPct:u.antigravity_pct,
-      cTxt:`${u.codex_pct}% · ${count.format(u.codex_tokens)}`,
-      aTxt:`${u.antigravity_pct}% · ${count.format(u.antigravity_tokens)}`,
       peak:"Peak "+count.format(peak),
       bars:ai_usage.week.map(d => ({d:d.date.slice(5),v:peak ? d.tokens*100/peak : 0}))
     };
   }
   renderUsage();
+  renderQuota(ai_usage.quota);
 
   const price = v => v == null ? "--" : v.toFixed(2);
   const quotes = market.slice(0, 8).map(q => ({
     sym:q.symbol, name:FUTURES_NAMES[q.symbol] ?? q.source, price:price(q.price), stale:q.stale,
+    bid:q.bid, ask:q.ask, has_book:q.has_book,
     chg:q.change_pct == null ? "--" : (q.change_pct >= 0 ? "+" : "") + price(q.change_pct) + "%",
-    up:q.change_pct > 0, pts:q.points, high:q.points.length ? price(Math.max(...q.points)) : "--",
-    low:q.points.length ? price(Math.min(...q.points)) : "--"
+    up:q.change_pct > 0
   }));
   const available = quotes.filter(q => q.chg !== "--");
   const headlines = [...available.filter(q => !q.stale), ...available.filter(q => q.stale)];
@@ -1085,16 +1638,17 @@ function renderLive(s) {
     node.textContent = q ? `${q.sym} ${q.chg}${q.stale ? " *" : ""}` : "--";
   });
   renderMarketRows(quotes);
-  if (mktDetail.classList.contains("open")) {
-    const selected = quotes.find(q => q.sym === el("mdSym").textContent);
-    if (selected) openStockDetail(selected);
-    else mktDetail.classList.remove("open");
+  if (detailSymbol) {
+    const selected = quotes.find(q => q.sym === detailSymbol);
+    if (!selected) closeMarketDetail();
+    else if (reconnecting) openMarketDetail(selected);
+    else renderDetailQuote(selected);
   }
 }
 
 function connection(online) {
   if (!online) renderPc();
-  put("sbWifi",online ? "WiFi:OK" : "OFFLINE");
+  renderWifiStatus(online);
   put("ntpTag",online ? "PC" : "LOCAL");
   put("pcSyncLine",online ? `PC Bridge: ${location.host} · 1s 轮询` : "PC Bridge · 离线演示，等待重连");
   bridgeBadge.textContent = online ? "OK" : "OFFLINE";
@@ -1110,14 +1664,16 @@ async function pollBridge(version) {
     if (!response.ok) throw new Error("Snapshot HTTP " + response.status);
     const snapshot = await response.json();
     if (version === generation) {
-      renderLive(snapshot);
+      const reconnecting = fallback;
       fallback = false;
+      renderLive(snapshot, reconnecting);
       connection(true);
     }
   } catch {
     if (version === generation) {
-      if (!fallback) restoreDemo();
+      const switchedToDemo = !fallback;
       fallback = true;
+      if (switchedToDemo) restoreDemo();
       connection(false);
     }
   } finally {
@@ -1132,11 +1688,14 @@ const homeQuoteNodes = [...document.querySelectorAll("#jumpMarket .mono span")];
 const homeQuoteDemo = homeQuoteNodes.map(node => node.textContent);
 function setBridgeMode(live) {
   generation++;
+  liveBridge = live;
   fallback = false;
+  closeMarketDetail();
   restoreDemo();
   el("liveMode").classList.toggle("active",live);
   el("demoMode").classList.toggle("active",!live);
   document.querySelectorAll("[data-ai],[data-wifi]").forEach(btn => { btn.disabled = live; });
+  if (musicIndex >= 0) loadMusicLyrics();
   if (live) {
     connection(false);
     pollBridge(generation);

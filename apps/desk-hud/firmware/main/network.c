@@ -1,6 +1,7 @@
 #include "network.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_check.h"
@@ -14,29 +15,73 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
-#include "nvs_flash.h"
+#include "nvs.h"
 #include "sdkconfig.h"
 
 #define BRIDGE_BODY_CAPACITY 4096
+#define KLINE_BODY_CAPACITY 2048
 #define WIFI_RETRY_US 2000000LL
+#define WIFI_SCAN_TIMEOUT_US 8000000LL
+#define WIFI_NVS_NAMESPACE "desk_hud_wifi"
+#define WIFI_NVS_KEY "credentials"
 
 static const char *TAG = "desk_hud_net";
 static atomic_bool connected;
 static atomic_bool reconnect = true;
 static atomic_bool time_sync_pending;
 static atomic_uint link_generation;
+static atomic_uint kline_generation;
+static atomic_uint lyrics_generation;
+static atomic_int scan_status = -1;
 static QueueHandle_t bridge_queue;
+static QueueHandle_t kline_requests;
+static QueueHandle_t kline_results;
+static QueueHandle_t lyrics_requests;
+static QueueHandle_t lyrics_results;
+static QueueHandle_t wifi_requests;
+static QueueHandle_t wifi_results;
 
 typedef struct {
     unsigned generation;
     desk_hud_bridge_data_t data;
 } bridge_result_t;
 
-static struct {
+typedef struct {
+    unsigned generation;
+    char symbol[4];
+} kline_request_t;
+
+typedef struct {
+    unsigned generation;
+    desk_hud_kline_t data;
+} kline_result_t;
+
+typedef struct {
+    unsigned generation;
+    char title[DESK_HUD_MUSIC_METADATA_BYTES], artist[DESK_HUD_MUSIC_METADATA_BYTES];
+} lyrics_request_t;
+
+typedef struct {
+    unsigned generation;
+    desk_hud_lyrics_t data;
+} lyrics_result_t;
+
+typedef struct {
+    char ssid[DESK_HUD_WIFI_SSID_BYTES + 1];
+    char password[DESK_HUD_WIFI_PASSWORD_BYTES + 1];
+} wifi_credentials_t;
+
+typedef struct {
+    bool scan;
+    wifi_credentials_t credentials;
+} wifi_request_t;
+
+typedef struct {
+    char *body;
+    size_t capacity;
     size_t length;
     bool overflow;
-    char body[BRIDGE_BODY_CAPACITY];
-} response;
+} http_response_t;
 
 static void network_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -47,6 +92,9 @@ static void network_event(void *arg, esp_event_base_t base, int32_t id, void *da
         ESP_LOGI(TAG, "Wi-Fi connected, IP=" IPSTR, IP2STR(&ev->ip_info.ip));
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         atomic_store(&reconnect, true);
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+        const wifi_event_sta_scan_done_t *ev = data;
+        atomic_store(&scan_status, ev->status == 0 ? 0 : 1);
     } else if ((base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) ||
                (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP)) {
         atomic_store(&connected, false);
@@ -71,42 +119,312 @@ static esp_err_t http_event(esp_http_client_event_t *event)
         return ESP_OK;
     }
 
+    http_response_t *response = event->user_data;
     size_t length = (size_t)event->data_len;
-    if (response.overflow || length >= sizeof(response.body) - response.length) {
-        response.overflow = true;
+    if (response->overflow || length >= response->capacity - response->length) {
+        response->overflow = true;
         return ESP_FAIL;
     }
-    memcpy(response.body + response.length, event->data, length);
-    response.length += length;
+    memcpy(response->body + response->length, event->data, length);
+    response->length += length;
     return ESP_OK;
 }
 
-static bool poll_bridge(desk_hud_bridge_data_t *out)
+static bool fetch_body(const char *url, int timeout_ms, char *body, size_t capacity)
 {
+    http_response_t response = {.body = body, .capacity = capacity};
     const esp_http_client_config_t config = {
-        .url = CONFIG_DESK_HUD_BRIDGE_URL,
-        .timeout_ms = 1500,
+        .url = url,
+        .timeout_ms = timeout_ms,
         .disable_auto_redirect = true,
         .event_handler = http_event,
+        .user_data = &response,
     };
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (!client) {
         return false;
     }
 
-    response.length = 0;
-    response.overflow = false;
     esp_err_t err = esp_http_client_perform(client);
     bool success = err == ESP_OK && esp_http_client_get_status_code(client) == 200 &&
                    esp_http_client_is_complete_data_received(client) && !response.overflow &&
                    memchr(response.body, '\0', response.length) == NULL;
     esp_http_client_cleanup(client);
-    if (!success) {
-        return false;
+    if (success) {
+        body[response.length] = '\0';
     }
+    return success;
+}
 
-    response.body[response.length] = '\0';
-    return desk_hud_bridge_parse(response.body, out) && out->online;
+static bool poll_bridge(desk_hud_bridge_data_t *out)
+{
+    static char body[BRIDGE_BODY_CAPACITY];
+    return fetch_body(CONFIG_DESK_HUD_BRIDGE_URL, 1500, body, sizeof(body)) &&
+           desk_hud_bridge_parse(body, out) && out->online;
+}
+
+static int bridge_origin_length(void)
+{
+    const char *base = CONFIG_DESK_HUD_BRIDGE_URL;
+    const char *authority;
+    if (strncmp(base, "http://", 7) == 0) {
+        authority = base + 7;
+    } else if (strncmp(base, "https://", 8) == 0) {
+        authority = base + 8;
+    } else {
+        return 0;
+    }
+    size_t authority_length = strcspn(authority, "/?#");
+    return authority_length ? (int)(authority - base + authority_length) : 0;
+}
+
+static bool fetch_kline(const char *symbol, desk_hud_kline_t *out)
+{
+    static char body[KLINE_BODY_CAPACITY];
+    int origin_length = bridge_origin_length();
+    if (!origin_length) return false;
+    char url[sizeof(CONFIG_DESK_HUD_BRIDGE_URL) + 48];
+    int length = snprintf(url, sizeof(url), "%.*s/api/v1/kline?symbol=%s&interval=5m&limit=%d",
+                          origin_length, CONFIG_DESK_HUD_BRIDGE_URL, symbol, DESK_HUD_KLINE_MAX_CANDLES);
+    return length > 0 && (size_t)length < sizeof(url) &&
+           fetch_body(url, 12000, body, sizeof(body)) &&
+           desk_hud_bridge_parse_kline(body, symbol, out);
+}
+
+static void url_encode(const char *value, char *out)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    for (; *value; ++value) {
+        unsigned char ch = (unsigned char)*value;
+        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+            ch == '-' || ch == '.' || ch == '_' || ch == '~') {
+            *out++ = ch;
+        } else {
+            *out++ = '%';
+            *out++ = hex[ch >> 4];
+            *out++ = hex[ch & 15];
+        }
+    }
+    *out = '\0';
+}
+
+static bool fetch_lyrics(const lyrics_request_t *request, desk_hud_lyrics_t *out)
+{
+    static char body[DESK_HUD_LYRICS_BODY_CAPACITY];
+    char title[3 * DESK_HUD_MUSIC_METADATA_BYTES];
+    char artist[3 * DESK_HUD_MUSIC_METADATA_BYTES];
+    char url[sizeof(CONFIG_DESK_HUD_BRIDGE_URL) + sizeof(title) + sizeof(artist) + 40];
+    int origin_length = bridge_origin_length();
+    if (!origin_length) return false;
+
+    url_encode(request->title, title);
+    url_encode(request->artist, artist);
+    int length = snprintf(url, sizeof(url), "%.*s/api/v1/lyrics?title=%s&artist=%s",
+                          origin_length, CONFIG_DESK_HUD_BRIDGE_URL, title, artist);
+    return length > 0 && (size_t)length < sizeof(url) &&
+           fetch_body(url, 9500, body, sizeof(body)) && desk_hud_bridge_parse_lyrics(body, out);
+}
+
+static void lyrics_task(void *arg)
+{
+    (void)arg;
+    lyrics_request_t request;
+    static lyrics_result_t result;
+
+    for (;;) {
+        if (xQueueReceive(lyrics_requests, &request, portMAX_DELAY) != pdTRUE) continue;
+        result.generation = request.generation;
+        if (!atomic_load(&connected) || !fetch_lyrics(&request, &result.data)) {
+            result.data.count = 0;
+        }
+        if (request.generation == atomic_load(&lyrics_generation)) {
+            xQueueOverwrite(lyrics_results, &result);
+        }
+    }
+}
+
+static void kline_task(void *arg)
+{
+    (void)arg;
+    static kline_result_t result;
+    kline_request_t request;
+
+    for (;;) {
+        if (xQueueReceive(kline_requests, &request, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        result.generation = request.generation;
+        if (!atomic_load(&connected) || !fetch_kline(request.symbol, &result.data)) {
+            result.data = (desk_hud_kline_t){0};
+            strcpy(result.data.symbol, request.symbol);
+        }
+        if (request.generation == atomic_load(&kline_generation)) {
+            xQueueOverwrite(kline_results, &result);
+        }
+    }
+}
+
+static bool credentials_valid(const wifi_credentials_t *credentials)
+{
+    return credentials->ssid[0] && credentials->ssid[sizeof(credentials->ssid) - 1] == '\0' &&
+           credentials->password[sizeof(credentials->password) - 1] == '\0';
+}
+
+static esp_err_t credentials_save(const wifi_credentials_t *credentials)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(WIFI_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(handle, WIFI_NVS_KEY, credentials, sizeof(*credentials));
+        if (err == ESP_OK) err = nvs_commit(handle);
+        nvs_close(handle);
+    }
+    return err;
+}
+
+static void credentials_load(wifi_credentials_t *credentials)
+{
+    nvs_handle_t handle;
+    if (nvs_open(WIFI_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+        size_t size = sizeof(*credentials);
+        esp_err_t err = nvs_get_blob(handle, WIFI_NVS_KEY, credentials, &size);
+        nvs_close(handle);
+        if (err == ESP_OK && size == sizeof(*credentials) && credentials_valid(credentials)) return;
+    }
+    *credentials = (wifi_credentials_t){
+        .ssid = CONFIG_DESK_HUD_WIFI_SSID, .password = CONFIG_DESK_HUD_WIFI_PASSWORD,
+    };
+}
+
+static esp_err_t configure_station(const wifi_credentials_t *credentials)
+{
+    wifi_config_t config = {0};
+    memcpy(config.sta.ssid, credentials->ssid, strlen(credentials->ssid));
+    memcpy(config.sta.password, credentials->password, strlen(credentials->password));
+    config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    config.sta.pmf_cfg.capable = true;
+    return esp_wifi_set_config(WIFI_IF_STA, &config);
+}
+
+static void publish_wifi(desk_hud_wifi_state_t *state, desk_hud_wifi_status_t status)
+{
+    state->status = status;
+    xQueueOverwrite(wifi_results, state);
+}
+
+static void add_access_point(desk_hud_wifi_state_t *state, const wifi_ap_record_t *record)
+{
+    if (!record->ssid[0]) return;
+    const char *ssid = (const char *)record->ssid;
+    size_t pos = 0;
+    while (pos < state->count && strcmp(ssid, state->aps[pos].ssid) != 0) ++pos;
+    if (pos < state->count) {
+        if (record->rssi <= state->aps[pos].rssi) return;
+        memmove(&state->aps[pos], &state->aps[pos + 1], (state->count - pos - 1) * sizeof(state->aps[0]));
+        --state->count;
+    }
+    pos = 0;
+    while (pos < state->count && state->aps[pos].rssi >= record->rssi) ++pos;
+    if (pos == DESK_HUD_WIFI_MAX_APS) return;
+    if (state->count < DESK_HUD_WIFI_MAX_APS) ++state->count;
+    memmove(&state->aps[pos + 1], &state->aps[pos], (state->count - pos - 1) * sizeof(state->aps[0]));
+    desk_hud_wifi_ap_t *ap = &state->aps[pos];
+    memcpy(ap->ssid, ssid, DESK_HUD_WIFI_SSID_BYTES);
+    ap->ssid[DESK_HUD_WIFI_SSID_BYTES] = '\0';
+    ap->rssi = record->rssi;
+    ap->secured = record->authmode != WIFI_AUTH_OPEN;
+}
+
+static void finish_scan(desk_hud_wifi_state_t *state, bool success)
+{
+    uint16_t count = 0;
+    if (success) success = esp_wifi_scan_get_ap_num(&count) == ESP_OK;
+    for (uint16_t i = 0; success && i < count; ++i) {
+        wifi_ap_record_t record;
+        success = esp_wifi_scan_get_ap_record(&record) == ESP_OK;
+        if (success) add_access_point(state, &record);
+    }
+    esp_wifi_clear_ap_list();
+    if (!success) state->count = 0;
+    publish_wifi(state, success ? DESK_HUD_WIFI_SCAN_READY : DESK_HUD_WIFI_SCAN_FAILED);
+}
+
+static void wifi_task(void *arg)
+{
+    bool configured = arg != NULL;
+    bool scan_running = false;
+    bool manual_attempt = false;
+    bool connect_started = false;
+    int64_t scan_deadline = 0;
+    int64_t next_connect = 0;
+    desk_hud_wifi_state_t state = {0};
+    wifi_request_t request;
+
+    for (;;) {
+        bool has_request = xQueueReceive(wifi_requests, &request, pdMS_TO_TICKS(50)) == pdTRUE;
+        int64_t now = esp_timer_get_time();
+        if (has_request && request.scan && state.status != DESK_HUD_WIFI_SCANNING) {
+            state.count = 0;
+            scan_deadline = now + WIFI_SCAN_TIMEOUT_US;
+            manual_attempt = false;
+            publish_wifi(&state, DESK_HUD_WIFI_SCANNING);
+        } else if (has_request && !request.scan && state.status != DESK_HUD_WIFI_SCANNING) {
+            esp_err_t err = credentials_save(&request.credentials);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Wi-Fi credential save: %s", esp_err_to_name(err));
+                publish_wifi(&state, DESK_HUD_WIFI_SAVE_FAILED);
+                continue;
+            }
+            esp_wifi_disconnect();
+            if (atomic_exchange(&connected, false)) atomic_fetch_add(&link_generation, 1);
+            err = configure_station(&request.credentials);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Wi-Fi station config: %s", esp_err_to_name(err));
+                publish_wifi(&state, DESK_HUD_WIFI_CONNECT_FAILED);
+                continue;
+            }
+            configured = true;
+            manual_attempt = true;
+            connect_started = false;
+            next_connect = now;
+            atomic_store(&reconnect, true);
+            publish_wifi(&state, DESK_HUD_WIFI_CONNECTING);
+        }
+        if (has_request) memset(&request.credentials, 0, sizeof(request.credentials));
+
+        if (state.status == DESK_HUD_WIFI_SCANNING) {
+            if (!scan_running) {
+                atomic_store(&scan_status, -1);
+                esp_err_t err = esp_wifi_scan_start(NULL, false);
+                if (err == ESP_OK) scan_running = true;
+                else if (err != ESP_ERR_WIFI_STATE || now >= scan_deadline) finish_scan(&state, false);
+            } else {
+                int done = atomic_exchange(&scan_status, -1);
+                if (done >= 0 || now >= scan_deadline) {
+                    if (done < 0) esp_wifi_scan_stop();
+                    finish_scan(&state, done == 0);
+                    scan_running = false;
+                }
+            }
+            continue;
+        }
+
+        if (atomic_load(&connected)) {
+            if (manual_attempt) publish_wifi(&state, DESK_HUD_WIFI_CONNECTED);
+            manual_attempt = false;
+            connect_started = false;
+        } else if (configured && now >= next_connect && atomic_exchange(&reconnect, false)) {
+            if (manual_attempt && connect_started) publish_wifi(&state, DESK_HUD_WIFI_CONNECT_FAILED);
+            next_connect = now + WIFI_RETRY_US;
+            esp_err_t err = esp_wifi_connect();
+            connect_started = err == ESP_OK;
+            if (err != ESP_OK) {
+                atomic_store(&reconnect, true);
+                if (manual_attempt) publish_wifi(&state, DESK_HUD_WIFI_CONNECT_FAILED);
+                ESP_LOGW(TAG, "Wi-Fi connect: %s", esp_err_to_name(err));
+            }
+        }
+    }
 }
 
 static void network_task(void *arg)
@@ -116,7 +434,6 @@ static void network_task(void *arg)
     sntp.sync_cb = time_synced;
     bool sntp_started = false;
     bool bridge_was_online = false;
-    int64_t next_connect = 0;
     int64_t next_poll = 0;
     int64_t next_sntp = 0;
     unsigned last_generation = 0;
@@ -154,13 +471,6 @@ static void network_task(void *arg)
                 xQueueOverwrite(bridge_queue, &result);
                 next_poll = now + (int64_t)CONFIG_DESK_HUD_POLL_INTERVAL_MS * 1000;
             }
-        } else if (now >= next_connect && atomic_exchange(&reconnect, false)) {
-            next_connect = now + WIFI_RETRY_US;
-            esp_err_t err = esp_wifi_connect();
-            if (err != ESP_OK) {
-                atomic_store(&reconnect, true);
-                ESP_LOGW(TAG, "Wi-Fi connect: %s", esp_err_to_name(err));
-            }
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
@@ -168,56 +478,56 @@ static void network_task(void *arg)
 
 esp_err_t desk_hud_network_start(void)
 {
-    const char *ssid = CONFIG_DESK_HUD_WIFI_SSID;
-    const char *password = CONFIG_DESK_HUD_WIFI_PASSWORD;
-    if (!ssid[0]) {
-        ESP_LOGI(TAG, "Wi-Fi SSID is empty. Starting offline");
-        return ESP_OK;
-    }
-
-    wifi_config_t config = {0};
-    ESP_RETURN_ON_FALSE(strlen(ssid) <= sizeof(config.sta.ssid) &&
-                        strlen(password) <= sizeof(config.sta.password),
-                        ESP_ERR_INVALID_ARG, TAG, "Wi-Fi credentials exceed field limits");
-    memcpy(config.sta.ssid, ssid, strlen(ssid));
-    memcpy(config.sta.password, password, strlen(password));
-    config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
-    config.sta.pmf_cfg.capable = true;
-    config.sta.pmf_cfg.required = false;
-
-    esp_err_t nvs_err = nvs_flash_init();
-    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_LOGW(TAG, "NVS partition mismatch (%s), erasing and re-initializing", esp_err_to_name(nvs_err));
-        ESP_RETURN_ON_ERROR(nvs_flash_erase(), TAG, "NVS erase");
-        nvs_err = nvs_flash_init();
-    }
-    ESP_RETURN_ON_ERROR(nvs_err, TAG, "NVS init");
+    wifi_credentials_t credentials;
+    credentials_load(&credentials);
+    bool configured = credentials_valid(&credentials);
     ESP_RETURN_ON_ERROR(esp_netif_init(), TAG, "Network stack init");
     ESP_RETURN_ON_ERROR(esp_event_loop_create_default(), TAG, "Event loop init");
     ESP_RETURN_ON_FALSE(esp_netif_create_default_wifi_sta(), ESP_ERR_NO_MEM, TAG, "STA interface");
 
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_wifi_init(&init), TAG, "Wi-Fi init");
-    ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START,
-                                                  network_event, NULL), TAG, "Wi-Fi start handler");
-    ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
-                                                  network_event, NULL), TAG, "Wi-Fi handler");
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network_event, NULL),
+                        TAG, "Wi-Fi handler");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, network_event, NULL),
                         TAG, "IP handler");
     ESP_RETURN_ON_ERROR(esp_wifi_set_storage(WIFI_STORAGE_RAM), TAG, "Wi-Fi storage");
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "STA mode");
-    ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &config), TAG, "STA config");
+    if (configured) {
+        ESP_RETURN_ON_ERROR(configure_station(&credentials), TAG, "STA config");
+    }
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "STA start");
-    ESP_LOGI(TAG, "Wi-Fi STA started, connecting to SSID \"%s\"", ssid);
 
     bridge_queue = xQueueCreate(1, sizeof(bridge_result_t));
-    ESP_RETURN_ON_FALSE(bridge_queue, ESP_ERR_NO_MEM, TAG, "Bridge queue");
-    if (xTaskCreate(network_task, "hud_network", 6144, NULL, 3, NULL) != pdPASS) {
-        vQueueDelete(bridge_queue);
-        bridge_queue = NULL;
-        return ESP_ERR_NO_MEM;
+    kline_requests = xQueueCreate(1, sizeof(kline_request_t));
+    kline_results = xQueueCreate(1, sizeof(kline_result_t));
+    lyrics_requests = xQueueCreate(1, sizeof(lyrics_request_t));
+    lyrics_results = xQueueCreate(1, sizeof(lyrics_result_t));
+    wifi_requests = xQueueCreate(2, sizeof(wifi_request_t));
+    wifi_results = xQueueCreate(1, sizeof(desk_hud_wifi_state_t));
+    TaskHandle_t kline_worker = NULL;
+    TaskHandle_t lyrics_worker = NULL;
+    TaskHandle_t network_worker = NULL;
+    if (bridge_queue && kline_requests && kline_results && lyrics_requests && lyrics_results &&
+        wifi_requests && wifi_results &&
+        xTaskCreate(kline_task, "hud_kline", 6144, NULL, 3, &kline_worker) == pdPASS &&
+        xTaskCreate(lyrics_task, "hud_lyrics", 7168, NULL, 3, &lyrics_worker) == pdPASS &&
+        xTaskCreate(network_task, "hud_network", 6144, NULL, 3, &network_worker) == pdPASS &&
+        xTaskCreate(wifi_task, "hud_wifi", 4096, configured ? (void *)1 : NULL, 3, NULL) == pdPASS) {
+        return ESP_OK;
     }
-    return ESP_OK;
+
+    TaskHandle_t workers[] = {kline_worker, lyrics_worker, network_worker};
+    for (size_t i = 0; i < sizeof(workers) / sizeof(workers[0]); ++i) {
+        if (workers[i]) vTaskDelete(workers[i]);
+    }
+    QueueHandle_t *queues[] = {&bridge_queue, &kline_requests, &kline_results, &lyrics_requests,
+                               &lyrics_results, &wifi_requests, &wifi_results};
+    for (size_t i = 0; i < sizeof(queues) / sizeof(queues[0]); ++i) {
+        if (*queues[i]) vQueueDelete(*queues[i]);
+        *queues[i] = NULL;
+    }
+    return ESP_ERR_NO_MEM;
 }
 
 bool desk_hud_network_connected(void)
@@ -238,6 +548,83 @@ bool desk_hud_network_read_bridge(desk_hud_bridge_data_t *out)
         result.generation != atomic_load(&link_generation)) {
         return false;
     }
+    *out = result.data;
+    return true;
+}
+
+bool desk_hud_network_request_kline(const char *symbol)
+{
+    static const char *const supported[] = {"NQ", "ES", "BTC", "GC", "HSI", "IF", "IM"};
+    if (!kline_requests) {
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(supported) / sizeof(supported[0]); ++i) {
+        if (strcmp(symbol, supported[i]) == 0) {
+            kline_request_t request = {.generation = atomic_fetch_add(&kline_generation, 1) + 1};
+            strcpy(request.symbol, supported[i]);
+            return xQueueOverwrite(kline_requests, &request) == pdTRUE;
+        }
+    }
+    return false;
+}
+
+bool desk_hud_network_kline_pending(void)
+{
+    return kline_results && uxQueueMessagesWaiting(kline_results) > 0;
+}
+
+bool desk_hud_network_read_kline(desk_hud_kline_t *out)
+{
+    static kline_result_t result;
+    if (!kline_results || xQueueReceive(kline_results, &result, 0) != pdTRUE ||
+        result.generation != atomic_load(&kline_generation)) {
+        return false;
+    }
+    *out = result.data;
+    return true;
+}
+
+bool desk_hud_network_scan_wifi(void)
+{
+    wifi_request_t request = {.scan = true};
+    return wifi_requests && xQueueSend(wifi_requests, &request, 0) == pdTRUE;
+}
+
+bool desk_hud_network_connect_wifi(const char *ssid, const char *password)
+{
+    if (!wifi_requests || !ssid[0] || strlen(ssid) > DESK_HUD_WIFI_SSID_BYTES ||
+        strlen(password) > DESK_HUD_WIFI_PASSWORD_BYTES) return false;
+    wifi_request_t request = {0};
+    strcpy(request.credentials.ssid, ssid);
+    strcpy(request.credentials.password, password);
+    return xQueueSend(wifi_requests, &request, 0) == pdTRUE;
+}
+
+bool desk_hud_network_wifi_pending(void)
+{
+    return wifi_results && uxQueueMessagesWaiting(wifi_results) > 0;
+}
+
+bool desk_hud_network_read_wifi(desk_hud_wifi_state_t *out)
+{
+    return wifi_results && xQueueReceive(wifi_results, out, 0) == pdTRUE;
+}
+
+bool desk_hud_network_request_lyrics(const char *title, const char *artist)
+{
+    if (!lyrics_requests || !title[0] || strlen(title) >= DESK_HUD_MUSIC_METADATA_BYTES ||
+        strlen(artist) >= DESK_HUD_MUSIC_METADATA_BYTES) return false;
+    lyrics_request_t request = {.generation = atomic_fetch_add(&lyrics_generation, 1) + 1};
+    strcpy(request.title, title);
+    strcpy(request.artist, artist);
+    return xQueueOverwrite(lyrics_requests, &request) == pdTRUE;
+}
+
+bool desk_hud_network_read_lyrics(desk_hud_lyrics_t *out)
+{
+    static lyrics_result_t result;
+    if (!lyrics_results || xQueueReceive(lyrics_results, &result, 0) != pdTRUE ||
+        result.generation != atomic_load(&lyrics_generation)) return false;
     *out = result.data;
     return true;
 }

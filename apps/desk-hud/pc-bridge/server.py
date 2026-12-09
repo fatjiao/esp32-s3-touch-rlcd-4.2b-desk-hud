@@ -7,9 +7,9 @@ import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from collectors import ai_status, ai_usage, market, pc_stats, weather
+from collectors import ai_status, ai_usage, kline, lyrics, market, pc_stats, quota, weather
 from collectors.remote import RemoteCache
 
 
@@ -29,6 +29,8 @@ class Bridge:
     def __init__(self, config):
         self.usage_path = Path(os.path.expandvars(config["ccusage_out_dir"])).expanduser()
         self.usage_live = ai_usage.usage_cache(config.get("ccusage_exe"))
+        self.quota_live = quota.quota_cache()
+        self.lyrics = lyrics.LyricsCache()
         self.pc = pc_stats.PCStats()
         self.state_path = Path(os.path.expandvars(config["codex_state_db"])).expanduser()
         self.weather = weather.weather_cache(ai_status.clip(config["city"], 32),
@@ -38,6 +40,7 @@ class Bridge:
         self.watchlist = watchlist[:market.MAX_QUOTES]
         sina = [s for s in self.watchlist if s in market.SINA_SYMBOLS]
         self.sina = market.sina_cache(sina) if sina else None
+        self.klines = {s: kline.KlineCache(s, self.latest_sina_quote) for s in market.SINA_SYMBOLS}
         self.yahoo = {s: market.quote_cache(s) for s in self.watchlist if s not in market.SINA_SYMBOLS}
         self.process = RemoteCache({"running": False}, lambda: {"running": ai_status.codex_running()}, 5)
         self.overrides = {}
@@ -51,6 +54,17 @@ class Bridge:
             else:
                 self.overrides[agent] = status
         return dict(agent=agent, status=status)
+
+    def latest_sina_quote(self, symbol):
+        if self.sina and symbol in self.watchlist:
+            rows = self.sina.read()
+            quote = rows["rows"][symbol]
+            if not rows["stale"] and not quote["stale"]:
+                return quote
+        try:
+            return market.fetch_sina_quotes({symbol: market.placeholder(symbol)})[symbol]
+        except (OSError, ValueError):
+            return None
 
     def snapshot(self):
         now = datetime.now().astimezone()
@@ -73,7 +87,7 @@ class Bridge:
             bridge_online=True,
             ai_status=status,
             ai_usage=ai_usage.collect(self.usage_path, now.astimezone(
-                timezone(timedelta(hours=8))).date(), self.usage_live),
+                timezone(timedelta(hours=8))).date(), self.usage_live, quota_live=self.quota_live),
             pc=self.pc.read(),
             market=[quotes[s] for s in self.watchlist],
         )
@@ -92,6 +106,14 @@ def encode_json(data):
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
+def encode_kline(data):
+    body = encode_json(data)
+    while len(body) >= kline.MAX_BYTES:
+        data["candles"] = data["candles"][1:]
+        body = encode_json(data)
+    return body
+
+
 def make_server(config):
     bridge = Bridge(config)
 
@@ -105,7 +127,8 @@ def make_server(config):
             self.wfile.write(body)
 
         def do_GET(self):
-            path = urlsplit(self.path).path
+            url = urlsplit(self.path)
+            path = url.path
             if path == "/api/v1/snapshot":
                 snapshot = bridge.snapshot()
                 body = encode_json(snapshot)
@@ -118,6 +141,34 @@ def make_server(config):
                     self.respond(500, b'{"error":"snapshot too large"}')
                 else:
                     self.respond(200, body)
+            elif path == "/api/v1/kline":
+                try:
+                    query = parse_qs(url.query, keep_blank_values=True, max_num_fields=12)
+                    symbol, = query.get("symbol", [])
+                    interval, = query.get("interval", ["5m"])
+                    raw_limit, = query.get("limit", [str(kline.MAX_CANDLES)])
+                    limit = int(raw_limit)
+                    if symbol not in bridge.klines or interval != "5m" or not 1 <= limit <= kline.MAX_CANDLES:
+                        raise ValueError("unsupported chart parameters")
+                except ValueError:
+                    self.respond(400, b'{"error":"expected a supported futures symbol, interval=5m and limit=1..28"}')
+                    return
+                self.respond(200, encode_kline(bridge.klines[symbol].read(limit)))
+            elif path == "/api/v1/lyrics":
+                try:
+                    query = parse_qs(url.query, keep_blank_values=True, max_num_fields=12)
+                    title, = query.get("title", [])
+                    artist, = query.get("artist", [""])
+                    title, artist = title.strip(), artist.strip()
+                    if not title or any(
+                        len(field.encode("utf-8")) > lyrics.MAX_QUERY_BYTES or
+                        any(ord(ch) < 32 for ch in field) for field in (title, artist)
+                    ):
+                        raise ValueError("invalid track metadata")
+                except ValueError:
+                    self.respond(400, b'{"error":"expected title and optional artist, each up to 256 UTF-8 bytes"}')
+                    return
+                self.respond(200, bridge.lyrics.read(title, artist))
             elif path == "/api/v1/health":
                 self.respond(200, encode_json(bridge.health()))
             elif path == "/":
@@ -143,7 +194,11 @@ def make_server(config):
                 return
             self.respond(200, encode_json(result))
 
-    return ThreadingHTTPServer((config["host"], config["port"]), Handler)
+    class Server(ThreadingHTTPServer):
+        def service_actions(self):
+            bridge.quota_live["antigravity"].read()
+
+    return Server((config["host"], config["port"]), Handler)
 
 
 def main():
