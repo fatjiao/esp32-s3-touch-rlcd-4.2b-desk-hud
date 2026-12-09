@@ -1120,6 +1120,10 @@ static void bsp_display_st7305_lut_init(void)
 
 static void bsp_display_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 {
+    if (!lv_display_flush_is_last(disp)) {
+        lv_display_flush_ready(disp);
+        return;
+    }
     (void)area;
     const uint8_t *src = px_map + 8;
     uint8_t *dst = st7305_tx_fb;
@@ -1309,7 +1313,7 @@ static lv_display_t *bsp_display_lcd_init(void)
     lv_display_t *display = lv_display_create(BSP_LCD_H_RES, BSP_LCD_V_RES);
     BSP_NULL_CHECK(display, NULL);
     lv_display_set_color_format(display, LV_COLOR_FORMAT_I1);
-    lv_display_set_buffers(display, lvgl_i1_fb, NULL, sizeof(lvgl_i1_fb), LV_DISPLAY_RENDER_MODE_FULL);
+    lv_display_set_buffers(display, lvgl_i1_fb, NULL, sizeof(lvgl_i1_fb), LV_DISPLAY_RENDER_MODE_DIRECT);
     bsp_display_st7305_lut_init();
     lv_display_set_flush_cb(display, bsp_display_flush);
 
@@ -1349,7 +1353,7 @@ lv_display_t *bsp_display_start(void)
     cfg.lvgl_port_cfg.task_priority = 5;
     cfg.lvgl_port_cfg.task_stack = 12288;
     cfg.lvgl_port_cfg.task_affinity = 1;
-    cfg.lvgl_port_cfg.task_max_sleep_ms = 20;
+    cfg.lvgl_port_cfg.task_max_sleep_ms = 10;
     cfg.lvgl_port_cfg.timer_period_ms = 2;
 
     return bsp_display_start_with_config(&cfg);

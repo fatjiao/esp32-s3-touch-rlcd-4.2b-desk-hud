@@ -428,7 +428,7 @@ static void render_music(void)
 
     set_text(ui.music_title, connected && music->title[0] ? music->title : "暂无播放");
     set_text(ui.music_artist, connected && music->artist[0] ? music->artist : "—");
-    set_text(ui.music_status, connected ? "已连接" : "待配对");
+    set_text(ui.music_status, connected ? "已连" : "待配");
     set_text(ui.music_play_caption, playing ? "暂停" : "播放");
     hide(ui.music_needle, !playing);
 
@@ -438,7 +438,7 @@ static void render_music(void)
     char time[sizeof(elapsed_text) + sizeof(duration_text) + 3];
     snprintf(time, sizeof(time), "%s / %s", elapsed_text, duration_text);
     set_text(ui.music_time, time);
-    const int32_t track_width = MUSIC_PROGRESS_WIDTH - 4;
+    const int32_t track_width = MUSIC_PROGRESS_WIDTH - 2;
     int32_t fill = duration ? (int32_t)((double)elapsed / (double)duration * track_width) : 0;
     lv_obj_set_width(ui.music_progress, fill);
     hide(ui.music_progress, fill == 0);
@@ -1237,12 +1237,16 @@ static void music_command(lv_event_t *event)
 static void build_music(lv_obj_t *tile)
 {
     lv_obj_set_style_bg_color(tile, lv_color_black(), 0);
-    lv_obj_t *record_card = box(tile, 12, 8, 86, 86, 0);
-    lv_obj_set_style_radius(record_card, 12, 0);
-    lv_obj_t *record = box(record_card, 9, 9, 68, 68, 0);
+    lv_obj_t *record_card = box(tile, 10, 6, 88, 88, 0);
+    lv_obj_set_style_radius(record_card, 14, 0);
+    lv_obj_t *record = box(record_card, 8, 8, 72, 72, 0);
     lv_obj_set_style_radius(record, LV_RADIUS_CIRCLE, 0);
     invert(record, true);
-    lv_obj_t *record_label = box(record, 22, 22, 24, 24, 0);
+    lv_obj_t *groove = box(record, 9, 9, 54, 54, 1);
+    lv_obj_set_style_radius(groove, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(groove, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_color(groove, lv_color_white(), 0);
+    lv_obj_t *record_label = box(record, 24, 24, 24, 24, 0);
     lv_obj_set_style_radius(record_label, LV_RADIUS_CIRCLE, 0);
     lv_obj_t *spindle = box(record_label, 9, 9, 6, 6, 0);
     lv_obj_set_style_radius(spindle, LV_RADIUS_CIRCLE, 0);
@@ -1253,19 +1257,27 @@ static void build_music(lv_obj_t *tile)
     box(ui.music_needle, 0, 0, 2, 13, 0);
     hide(ui.music_needle, true);
 
-    lv_obj_t *info = box(tile, 106, 8, 282, 86, 0);
-    lv_obj_set_style_radius(info, 12, 0);
-    ui.music_title = label(info, 12, 8, 258, "暂无播放");
+    lv_obj_t *info = box(tile, 104, 6, 286, 88, 0);
+    lv_obj_set_style_radius(info, 14, 0);
+    ui.music_title = label(info, 12, 8, 206, "暂无播放");
     lv_label_set_long_mode(ui.music_title, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_text_letter_space(ui.music_title, 1, 0);
-    ui.music_artist = label(info, 12, 30, 258, "—");
-    lv_obj_t *lyric_card = box(tile, 12, 102, 376, 92, 0);
-    lv_obj_set_style_radius(lyric_card, 12, 0);
+    ui.music_artist = label(info, 12, 30, 262, "—");
+    ui.music_status = label(info, 224, 8, 50, "待配");
+    lv_obj_set_style_radius(ui.music_status, 10, 0);
+    lv_obj_set_style_bg_opa(ui.music_status, LV_OPA_COVER, 0);
+    invert(ui.music_status, true);
+    lv_obj_set_style_text_align(ui.music_status, LV_TEXT_ALIGN_CENTER, 0);
+    invert(box(info, 12, 52, 262, 1, 0), true);
+
+    lv_obj_t *lyric_card = box(tile, 10, 100, 380, 96, 0);
+    lv_obj_set_style_radius(lyric_card, 14, 0);
+    const int lyric_y[] = {8, 34, 66};
     for (int i = 0; i < 3; i++) {
-        lv_obj_t *line = ui.music_lines[i] = label(lyric_card, 8, 7 + 28 * i, 360, "");
-        lv_obj_set_height(line, 21);
-        lv_obj_set_style_pad_top(line, 2, 0);
-        lv_label_set_long_mode(line, LV_LABEL_LONG_SCROLL_CIRCULAR);
+        lv_obj_t *line = ui.music_lines[i] = label(lyric_card, 8, lyric_y[i], 364, "");
+        lv_obj_set_height(line, i == 1 ? 28 : 22);
+        lv_obj_set_style_pad_top(line, i == 1 ? 6 : 3, 0);
+        lv_label_set_long_mode(line, i == 1 ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_CENTER, 0);
     }
     lv_obj_set_style_radius(ui.music_lines[1], LV_RADIUS_CIRCLE, 0);
@@ -1273,28 +1285,30 @@ static void build_music(lv_obj_t *tile)
     lv_obj_set_style_bg_opa(ui.music_lines[1], LV_OPA_COVER, 0);
     lv_obj_set_style_text_color(ui.music_lines[1], lv_color_white(), 0);
 
-    lv_obj_t *progress = box(info, 12, 61, MUSIC_PROGRESS_WIDTH, 10, 1);
+    lv_obj_t *progress = box(info, 12, 66, MUSIC_PROGRESS_WIDTH, 8, 1);
     lv_obj_set_style_radius(progress, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_border_color(progress, lv_color_white(), 0);
-    invert(progress, true);
-    ui.music_progress = box(progress, 1, 1, 0, 6, 0);
+    ui.music_progress = box(progress, 0, 0, 0, 6, 0);
+    invert(ui.music_progress, true);
     lv_obj_set_style_radius(ui.music_progress, LV_RADIUS_CIRCLE, 0);
     hide(ui.music_progress, true);
-    ui.music_time = label(info, 169, 56, 101, "00:00 / --:--");
+    ui.music_time = label(info, 166, 62, 108, "00:00 / --:--");
     lv_obj_set_style_text_align(ui.music_time, LV_TEXT_ALIGN_RIGHT, 0);
 
     const struct { int x, width; const char *text; } controls[] = {
-        {12, 48, "|<"}, {66, 84, "播放"}, {156, 48, ">|"}, {210, 50, "音-"}, {266, 50, "音+"},
+        {74, 62, "|<"}, {142, 116, "播放"}, {264, 62, ">|"}, {10, 58, "音-"}, {332, 58, "音+"},
     };
     for (unsigned i = 0; i < sizeof(controls) / sizeof(controls[0]); i++) {
-        lv_obj_t *button = action(tile, controls[i].x, 202, controls[i].width, 38,
+        lv_obj_t *button = action(tile, controls[i].x, 202, controls[i].width, 40,
                                   controls[i].text, music_command, i);
         lv_obj_set_style_radius(button, 8, 0);
-        if (i == DESK_HUD_MUSIC_PLAY_PAUSE) ui.music_play_caption = lv_obj_get_child(button, 0);
+        if (i == DESK_HUD_MUSIC_PLAY_PAUSE) {
+            ui.music_play_caption = lv_obj_get_child(button, 0);
+            invert(button, true);
+            lv_obj_set_style_border_color(button, lv_color_white(), 0);
+            lv_obj_set_style_text_color(ui.music_play_caption, lv_color_white(), 0);
+        }
     }
-    ui.music_status = label(tile, 321, 213, 67, "待配对");
-    lv_obj_set_style_text_align(ui.music_status, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_style_text_color(ui.music_status, lv_color_white(), 0);
+
 }
 
 static void root_deleted(lv_event_t *event)

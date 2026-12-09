@@ -214,7 +214,7 @@ static void local_task(void *arg)
             }
             music = current;
             music_dirty = true;
-            next_music = now + 150000;
+            next_music = now + 100000;
         }
 
         uint32_t presses = button_ready ? bsp_user_button_get_press_count() : 0;
@@ -239,7 +239,7 @@ static void local_task(void *arg)
             update_wifi();
             bsp_display_unlock();
         }
-        vTaskDelay(pdMS_TO_TICKS(50));
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
 }
 

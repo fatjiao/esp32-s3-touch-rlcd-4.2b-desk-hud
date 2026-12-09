@@ -595,52 +595,55 @@
   /* Page 6: iPhone media remote */
   .music-page {
     display: grid;
-    grid-template-rows: 86px 92px 38px;
-    gap: 8px;
-    padding: 8px 12px 10px;
+    grid-template-rows: 88px 96px 40px;
+    gap: 6px;
+    padding: 6px 10px;
     background: #000;
     color: #fff;
   }
-  .music-top { display: grid; grid-template-columns: 86px 282px; gap: 8px; }
-  .music-card { border-radius: 12px; background: #fff; color: #000; }
+  .music-top { display: grid; grid-template-columns: 88px 286px; gap: 6px; }
+  .music-card { border-radius: 14px; background: #fff; color: #000; }
   .music-record-card, .music-record, .music-record-label { display: grid; place-items: center; }
   .music-record {
-    width: 68px;
-    height: 68px;
+    width: 72px;
+    height: 72px;
     position: relative;
     background: #000;
     border-radius: 50%;
   }
   .music-record-label { width: 24px; height: 24px; background: #fff; border-radius: 50%; }
-  .music-record-label::after { content: ""; width: 10px; height: 10px; background: #000; border-radius: 50%; }
+  .music-record-label::after { content: ""; width: 6px; height: 6px; background: #000; border-radius: 50%; }
   .music-record.playing::after {
     content: "";
     position: absolute;
-    inset: 9px;
+    right: 15px; top: 12px; width: 14px; height: 13px;
     border: 2px solid transparent;
     border-top-color: #fff;
-    border-radius: 50%;
+    border-left-color: #fff;
     transform: rotate(-25deg);
   }
-  .music-info-card { min-width: 0; padding: 8px 12px; }
-  .music-title { font-size: 18px; line-height: 22px; }
+  .music-info-card { position: relative; min-width: 0; padding: 8px 12px; }
+  .music-title { width: 206px; font-size: 18px; line-height: 22px; }
   .music-artist { font-size: 12px; line-height: 16px; }
-  .music-lyrics { padding: 7px 8px; display: grid; grid-template-rows: repeat(3, 21px); gap: 7px; text-align: center; }
+  .music-lyrics { padding: 8px; display: grid; grid-template-rows: 22px 28px 22px; gap: 4px; text-align: center; }
   .music-title, .music-artist, .music-lyrics div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .music-title, .music-lyrics div { text-overflow: clip; }
+  .music-title, .music-lyrics .current { text-overflow: clip; }
   .music-lyrics div { font-size: 14px; line-height: 21px; }
-  .music-lyrics .current { background: #000; color: #fff; border-radius: 11px; font-weight: 700; }
-  .music-progress { display: grid; margin-top: 10px; grid-template-columns: 148px 1fr; gap: 10px; align-items: center; }
-  .music-progress-bar { background: #000;
-    height: 10px;
-    border: 1px solid #fff;
+  .music-lyrics .current { background: #000; color: #fff; border-radius: 14px; line-height: 28px; font-weight: 700; }
+  .music-progress { display: grid; position: absolute; top: 52px; left: 12px; right: 12px; height: 36px; border-top: 1px solid; grid-template-columns: 148px 1fr; gap: 10px; align-items: center; }
+  .music-progress-bar { background: #fff;
+    height: 8px;
+    border: 1px solid #000;
     border-radius: 5px;
     overflow: hidden;
   }
-  .music-progress-bar > span { display: block; height: 100%; width: 0; background: #fff; border-radius: 4px; }
+  .music-progress-bar > span { display: block; height: 100%; width: 0; background: #000; border-radius: 4px; }
   .music-time, .music-ble { font-size: 12px; font-weight: 700; text-align: right; white-space: nowrap; }
-  .music-controls { display: grid; grid-template-columns: 48px 84px 48px 50px 50px 1fr; gap: 6px; align-items: center; }
-  .music-controls .screen-button { height: 38px; font-size: 12px; border-radius: 8px; background: #fff; color: #000; }
+  .music-controls { display: grid; grid-template-columns: 58px 62px 116px 62px 58px; gap: 6px; align-items: center; }
+  .music-controls .screen-button { height: 40px; font-size: 12px; border-radius: 8px; background: #fff; color: #000; }
+  .music-record::before { content: ""; position: absolute; inset: 9px; border: 1px solid white; border-radius: 50%; }
+  .music-ble { position: absolute; right: 12px; top: 8px; width: 50px; border-radius: 10px; background: black; color: white; text-align: center; }
+  .music-controls [data-command="play"] { background: black; color: white; border: 1px solid white; }
   .music-controls .screen-button:active { background: #000; border-color: #fff; color: #fff; }
 
   /* Physical hardware button row */
@@ -887,6 +890,7 @@
               </div>
               <div class="music-card music-info-card">
                 <div class="bold music-title" id="musicTitle"></div>
+              <span class="music-ble" id="musicBle" title="蓝牙状态（模拟）">待配</span>
                 <div class="music-artist" id="musicArtist"></div>
                 <div class="music-progress">
                   <div class="music-progress-bar" aria-hidden="true"><span id="musicProgress"></span></div>
@@ -900,12 +904,11 @@
               <div id="musicNext"></div>
             </div>
             <div class="music-controls" id="musicControls">
+              <button type="button" class="screen-button" data-command="quieter" aria-label="降低音量">音-</button>
               <button type="button" class="screen-button" data-command="previous" aria-label="上一曲">|&lt;</button>
               <button type="button" class="screen-button" data-command="play" aria-label="播放/暂停" aria-pressed="false">播放</button>
               <button type="button" class="screen-button" data-command="next" aria-label="下一曲">&gt;|</button>
-              <button type="button" class="screen-button" data-command="quieter" aria-label="降低音量">音-</button>
               <button type="button" class="screen-button" data-command="louder" aria-label="提高音量">音+</button>
-              <span class="music-ble" id="musicBle" title="蓝牙状态（模拟）">待配对</span>
             </div>
           </div>
         </div>
@@ -1607,7 +1610,7 @@ function scrollMusicCaption(node) {
                  {duration: 1500 + overflow * 40, iterations: Infinity, direction: "alternate"});
   }
 }
-for (const id of ["musicTitle", "musicPrevious", "musicCurrent", "musicNext"]) {
+for (const id of ["musicTitle", "musicCurrent"]) {
   const node = document.getElementById(id);
   const observer = new MutationObserver(() => {
     if (!node.firstElementChild) scrollMusicCaption(node);
@@ -1689,7 +1692,7 @@ function changeMusicTrack(index) {
   musicDuration = 14000;
   put("musicTitle", musicTracks[musicIndex].title);
   put("musicArtist", musicTracks[musicIndex].artist);
-  put("musicBle", "BLE已连");
+  put("musicBle", "已连");
   loadMusicLyrics();
 }
 
