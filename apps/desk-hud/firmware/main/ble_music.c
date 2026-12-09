@@ -39,13 +39,14 @@ static const ble_uuid128_t ams_attribute_uuid = BLE_UUID128_INIT(
     0xd7, 0xd5, 0xbb, 0x70, 0xa8, 0xa3, 0xab, 0xa6, 0xd8, 0x46, 0xab, 0x23, 0x8c, 0xf3, 0xb2, 0xc6);
 
 enum ams_field {
-    AMS_PLAYBACK, AMS_TITLE, AMS_ARTIST, AMS_FIELD_COUNT
+    AMS_PLAYBACK, AMS_TITLE, AMS_ARTIST, AMS_DURATION, AMS_FIELD_COUNT
 };
 
 static const uint8_t ams_fields[AMS_FIELD_COUNT][2] = {
     [AMS_PLAYBACK] = {0, 1}, /* Player, PlaybackInfo */
     [AMS_TITLE] = {2, 2},    /* Track, Title */
     [AMS_ARTIST] = {2, 0},   /* Track, Artist */
+    [AMS_DURATION] = {2, 3}, /* Track, Duration */
 };
 
 static const uint8_t ams_commands[] = {
@@ -195,6 +196,14 @@ static void apply_ams_field(enum ams_field field, char *text, size_t len)
         music_state.elapsed_ms = (int64_t)(elapsed * 1000);
         music_state.playing = state != 0;
         portEXIT_CRITICAL(&state_lock);
+    } else if (field == AMS_DURATION) {
+        char *end;
+        double duration = strtod(text, &end);
+        bool valid = end != text && *end == '\0' && isfinite(duration) &&
+                     duration > 0 && duration <= INT32_MAX;
+        portENTER_CRITICAL(&state_lock);
+        music_state.duration_ms = valid ? (int64_t)(duration * 1000) : 0;
+        portEXIT_CRITICAL(&state_lock);
     } else {
         portENTER_CRITICAL(&state_lock);
         char *target = field == AMS_TITLE ? music_state.title : music_state.artist;
@@ -261,7 +270,7 @@ static const struct ble_gatt_svc_def services[] = {
             {.uuid = BLE_UUID16_DECLARE(HID_REPORT_UUID), .access_cb = hid_access,
              .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_NOTIFY,
              .val_handle = &report_handle,
-             .descriptors = (const struct ble_gatt_dsc_def[]){
+             .descriptors = (struct ble_gatt_dsc_def[]){
                  {.uuid = BLE_UUID16_DECLARE(HID_REPORT_REFERENCE_UUID), .access_cb = hid_access,
                   .att_flags = BLE_ATT_F_READ | BLE_ATT_F_READ_ENC},
                  {0},
@@ -415,7 +424,7 @@ static int ams_player_requested_cb(uint16_t conn, const struct ble_gatt_error *e
         ESP_LOGW(TAG, "AMS player subscription failed (%d)", error->status);
     }
     const uint8_t track_request[] = {ams_fields[AMS_TITLE][0], ams_fields[AMS_TITLE][1],
-                                     ams_fields[AMS_ARTIST][1]};
+                                     ams_fields[AMS_ARTIST][1], ams_fields[AMS_DURATION][1]};
     int rc = ble_gattc_write_flat(conn, ams.update, track_request, sizeof(track_request),
                                   ams_track_requested_cb, NULL);
     if (rc != 0) {

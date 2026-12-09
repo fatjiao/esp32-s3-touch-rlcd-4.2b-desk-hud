@@ -111,6 +111,8 @@ static void read_quota(const cJSON *data, desk_hud_quota_agent_t *out)
 {
     out->h5_valid = read_quota_percent(FIELD(data, "h5_pct"), &out->h5_pct);
     out->week_valid = read_quota_percent(FIELD(data, "week_pct"), &out->week_pct);
+    TEXT(out, h5_reset, data);
+    TEXT(out, week_reset, data);
 }
 
 static void read_usage(const cJSON *data, desk_hud_usage_t *out)

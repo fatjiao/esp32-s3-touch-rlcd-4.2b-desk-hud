@@ -22,7 +22,12 @@ LV_FONT_DECLARE(desk_hud_font_cn_14);
 #define KLINE_PLOT_WIDTH 364
 #define KLINE_PLOT_HEIGHT 114
 #define BATTERY_FILL_WIDTH 22
-#define QUOTA_FILL_WIDTH 166
+#define QUOTA_SEGMENT_COUNT 10
+#define MUSIC_PROGRESS_WIDTH 266
+
+typedef struct {
+    lv_obj_t *reset, *percent, *segments[QUOTA_SEGMENT_COUNT];
+} quota_window_t;
 
 static const char *const pages[] = {"首页", "AI状态", "用量", "行情", "电脑", "拓展IO", "音乐"};
 static const char *const tabs[] = {"1首页", "2AI", "3用量", "4行情", "5电脑", "6IO", "7音乐"};
@@ -33,7 +38,8 @@ static struct {
     lv_obj_t *battery, *battery_fill;
     lv_obj_t *clock, *seconds, *date, *outdoor, *indoor, *home_ai, *home_market;
     lv_obj_t *cards[2], *ai_names[2], *ai_states[2], *titles[2], *updates[2], *bridge;
-    lv_obj_t *period, *tokens, *cost, *quota_labels[2], *quota_fills[2], *bars[7], *days[7];
+    lv_obj_t *usage_summary;
+    quota_window_t quota_windows[2][2];
     lv_obj_t *rows[DESK_HUD_MARKET_MAX], *symbols[DESK_HUD_MARKET_MAX];
     lv_obj_t *prices[DESK_HUD_MARKET_MAX], *changes[DESK_HUD_MARKET_MAX];
     lv_obj_t *overlay, *detail_title, *detail_price, *detail_range, *detail_status;
@@ -45,6 +51,7 @@ static struct {
     lv_obj_t *wifi_rows[DESK_HUD_WIFI_MAX_APS], *wifi_names[DESK_HUD_WIFI_MAX_APS];
     lv_obj_t *wifi_signal[DESK_HUD_WIFI_MAX_APS];
     lv_obj_t *music_title, *music_artist, *music_status, *music_progress, *music_lines[3];
+    lv_obj_t *music_needle, *music_time, *music_play_caption;
     desk_hud_ext_io_cb_t io_callback;
     desk_hud_kline_request_cb_t kline_callback;
     desk_hud_wifi_scan_cb_t wifi_scan_callback;
@@ -218,40 +225,92 @@ static void render_ai(void)
     lv_label_set_text(ui.bridge, d->bridge_online ? "PC 桥接：在线" : "PC 桥接：离线");
 }
 
+static void render_quota_window(quota_window_t *window, bool valid, unsigned percent, const char *reset)
+{
+    if (percent > 100) percent = 100;
+    char value[5] = "--";
+    if (valid) snprintf(value, sizeof(value), "%u%%", percent);
+    set_text(window->percent, value);
+    set_text(window->reset, reset);
+    unsigned filled = valid ? percent * QUOTA_SEGMENT_COUNT / 100 : 0;
+    for (unsigned i = 0; i < QUOTA_SEGMENT_COUNT; i++) {
+        lv_obj_t *segment = window->segments[i];
+        lv_color_t color = i < filled ? lv_color_black() : lv_color_white();
+        if (!lv_color_eq(lv_obj_get_style_bg_color(segment, LV_PART_MAIN), color)) {
+            lv_obj_set_style_bg_color(segment, color, 0);
+        }
+    }
+}
+
 static void render_usage(void)
 {
     const desk_hud_usage_t *usage = &ui.data.ai_usage;
     const desk_hud_usage_total_t *total = ui.month ? &usage->month : &usage->today;
-    lv_label_set_text(ui.period, ui.month ? "本月 · 点按切今日" : "今日 · 点按切本月");
+    char tokens[24];
     if (total->tokens >= 1000000) {
-        lv_label_set_text_fmt(ui.tokens, "%.2fM tok", (double)total->tokens / 1000000);
-    } else lv_label_set_text_fmt(ui.tokens, "%" PRIu64 " tok", total->tokens);
-    lv_label_set_text_fmt(ui.cost, "$%.2f USD", total->cost_usd);
+        snprintf(tokens, sizeof(tokens), "%.2fM", (double)total->tokens / 1000000);
+    } else {
+        snprintf(tokens, sizeof(tokens), "%" PRIu64, total->tokens);
+    }
+    char summary[100];
+    snprintf(summary, sizeof(summary), "%s %s tok · $%.2f  [点按切%s]",
+             ui.month ? "本月" : "今日", tokens, total->cost_usd, ui.month ? "今日" : "本月");
+    set_text(ui.usage_summary, summary);
+
     const desk_hud_quota_agent_t *quotas[] = {&usage->quota.codex, &usage->quota.antigravity};
-    const char *names[] = {"CODEX", "AGY"};
     for (unsigned i = 0; i < 2; i++) {
         const desk_hud_quota_agent_t *quota = quotas[i];
-        unsigned h5_pct = quota->h5_pct <= 100 ? quota->h5_pct : 100;
-        unsigned week_pct = quota->week_pct <= 100 ? quota->week_pct : 100;
-        char h5[5] = "--", week[5] = "--";
-        if (quota->h5_valid) snprintf(h5, sizeof(h5), "%u%%", h5_pct);
-        if (quota->week_valid) snprintf(week, sizeof(week), "%u%%", week_pct);
-        lv_label_set_text_fmt(ui.quota_labels[i], "%s 5h:%s 周:%s", names[i], h5, week);
-        unsigned pct = quota->week_valid ? week_pct : quota->h5_valid ? h5_pct : 0;
-        unsigned fill = (QUOTA_FILL_WIDTH * pct + 50) / 100;
-        lv_obj_set_width(ui.quota_fills[i], fill ? fill : 1);
-        hide(ui.quota_fills[i], pct == 0);
+        render_quota_window(&ui.quota_windows[i][0], quota->h5_valid, quota->h5_pct, quota->h5_reset);
+        render_quota_window(&ui.quota_windows[i][1], quota->week_valid, quota->week_pct, quota->week_reset);
     }
-    uint64_t peak = 0;
-    for (unsigned i = 0; i < 7; i++) {
-        if (usage->week[i].tokens > peak) peak = usage->week[i].tokens;
+}
+
+static void format_music_time(char *text, size_t size, int64_t milliseconds)
+{
+    int64_t seconds = milliseconds / 1000;
+    snprintf(text, size, "%02" PRId64 ":%02" PRId64, seconds / 60, seconds % 60);
+}
+
+static void render_music(void)
+{
+    const desk_hud_music_state_t *music = &ui.music;
+    bool connected = music->connected;
+    bool playing = connected && music->playing;
+    int64_t elapsed = connected && music->elapsed_ms > 0 ? music->elapsed_ms : 0;
+    int64_t duration = connected && music->duration_ms > 0 ? music->duration_ms : 0;
+    if (duration && elapsed > duration) elapsed = duration;
+
+    set_text(ui.music_title, connected && music->title[0] ? music->title : "暂无播放");
+    set_text(ui.music_artist, connected && music->artist[0] ? music->artist : "—");
+    set_text(ui.music_status, connected ? "已连接" : "待配对");
+    set_text(ui.music_play_caption, playing ? "暂停" : "播放");
+    hide(ui.music_needle, !playing);
+
+    char elapsed_text[24], duration_text[24] = "--:--";
+    format_music_time(elapsed_text, sizeof(elapsed_text), elapsed);
+    if (duration) format_music_time(duration_text, sizeof(duration_text), duration);
+    char time[sizeof(elapsed_text) + sizeof(duration_text) + 3];
+    snprintf(time, sizeof(time), "%s / %s", elapsed_text, duration_text);
+    set_text(ui.music_time, time);
+    int32_t fill = duration ? (int32_t)((double)elapsed / (double)duration * (MUSIC_PROGRESS_WIDTH - 4)) : 0;
+    lv_obj_set_width(ui.music_progress, fill);
+    hide(ui.music_progress, fill == 0);
+
+    const desk_hud_lyrics_t *lyrics = &ui.lyrics;
+    int count = connected ? lyrics->count : 0;
+    int current = -1;
+    for (int i = 0; i < count && lyrics->ms[i] <= elapsed; i++) {
+        current = i;
     }
-    for (unsigned i = 0; i < 7; i++) {
-        int height = peak ? (int)(76.0 * (double)usage->week[i].tokens / (double)peak) : 0;
-        lv_obj_set_height(ui.bars[i], height);
-        lv_obj_set_y(ui.bars[i], 103 - height);
-        hide(ui.bars[i], height == 0);
-        lv_label_set_text(ui.days[i], usage->week[i].date[0] ? usage->week[i].date + 5 : "--");
+    for (int i = 0; i < 3; i++) {
+        int line = current + i - 1;
+        const char *text = "";
+        if (line >= 0 && line < count) {
+            text = lyrics->text + lyrics->offset[line];
+        } else if (i == 1) {
+            text = connected && (ui.lyrics_loading || count) ? "等待歌词…" : "暂无歌词";
+        }
+        set_text(ui.music_lines[i], text);
     }
 }
 
@@ -690,6 +749,8 @@ static void build_music(lv_obj_t *tile)
     }
     lv_obj_set_style_radius(ui.music_lines[1], LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(ui.music_lines[1], lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(ui.music_lines[1], LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(ui.music_lines[1], lv_color_white(), 0);
 
     lv_obj_t *progress = box(tile, 12, 168, MUSIC_PROGRESS_WIDTH, 10, 1);
     lv_obj_set_style_radius(progress, LV_RADIUS_CIRCLE, 0);
