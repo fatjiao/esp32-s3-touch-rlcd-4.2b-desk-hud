@@ -70,6 +70,7 @@ typedef struct {
     bool connected, playing;
     int64_t elapsed_ms, duration_ms;
     char title[DESK_HUD_MUSIC_METADATA_BYTES], artist[DESK_HUD_MUSIC_METADATA_BYTES];
+    char live_lyric[DESK_HUD_MUSIC_METADATA_BYTES];
 } desk_hud_music_state_t;
 
 typedef struct {

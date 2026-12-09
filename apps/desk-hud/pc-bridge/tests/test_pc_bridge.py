@@ -408,6 +408,24 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(fallback.data, primary.data)
         self.assertEqual(lyric.full_url, lyrics.BASE_URL + "song/lyric?id=456&lv=1&kv=1&tv=-1")
 
+    def test_netease_retries_with_track_from_bluetooth_lyrics_artist(self):
+        title, artist = "想你的夜", "关喆"
+        live_lyric, combined_artist = "我看着你走远", f"{artist}/{title}"
+        empty = {"result": {"songs": []}}
+        searches = {"result": {"songs": [{"id": 123, "name": title, "ar": [{"name": artist}]}]}}
+        song = {"lrc": {"lyric": f"[00:07.321]{live_lyric}"}}
+        with patch.object(remote, "urlopen", side_effect=[BytesIO(json.dumps(doc).encode("utf-8"))
+                                                          for doc in (empty, empty, searches, song)]) as fetch:
+            response = json.loads(lyrics.LyricsCache().read(live_lyric, combined_artist))
+        self.assertEqual(response["lines"], [dict(ms=7321, text=live_lyric)])
+        self.assertEqual((response["title"], response["artist"]), (live_lyric, combined_artist))
+        primary, legacy, retry, lyric = (call.args[0] for call in fetch.call_args_list)
+        self.assertEqual(parse_qs(primary.data.decode("ascii"))["s"], [f"{live_lyric} {combined_artist}"])
+        self.assertEqual(legacy.data, primary.data)
+        self.assertEqual(retry.full_url, lyrics.BASE_URL + "cloudsearch/pc")
+        self.assertEqual(parse_qs(retry.data.decode("ascii"))["s"], [f"{title} {artist}"])
+        self.assertEqual(lyric.full_url, lyrics.BASE_URL + "song/lyric?id=123&lv=1&kv=1&tv=-1")
+
     def test_codex_index_and_clean_sqlite_fallback(self):
         now = int(datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc).timestamp())
         with tempfile.TemporaryDirectory() as folder:

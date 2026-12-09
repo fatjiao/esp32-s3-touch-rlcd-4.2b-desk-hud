@@ -184,15 +184,19 @@ static void local_task(void *arg)
             state.device.wifi_connected = wifi;
             update_bridge(&state);
             redraw = true;
-            if (!wifi && lyrics_waiting) {
-                lyrics_refresh = true;
-                lyrics_waiting = false;
-            }
         }
 
         if (now >= next_music) {
             desk_hud_music_state_t current;
             ble_music_get_state(&current);
+            // NetEase Bluetooth lyrics pack artist/title in Artist and the live line in Title.
+            current.live_lyric[0] = '\0';
+            char *separator = strchr(current.artist, '/');
+            if (separator && separator != current.artist && separator[1]) {
+                strcpy(current.live_lyric, current.title);
+                strcpy(current.title, separator + 1);
+                *separator = '\0';
+            }
             if (music.connected != current.connected || strcmp(music.title, current.title) != 0 ||
                 strcmp(music.artist, current.artist) != 0) {
                 lyrics.count = 0;

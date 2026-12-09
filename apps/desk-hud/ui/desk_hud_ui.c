@@ -309,6 +309,8 @@ static void render_music(void)
         const char *text = "";
         if (line >= 0 && line < count) {
             text = lyrics->text + lyrics->offset[line];
+        } else if (i == 1 && connected && count == 0 && music->live_lyric[0]) {
+            text = music->live_lyric;
         } else if (i == 1) {
             text = connected && (ui.lyrics_loading || count) ? "等待歌词…" : "暂无歌词";
         }

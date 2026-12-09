@@ -69,7 +69,7 @@ def find_song(songs, title, artist):
     return best_id
 
 
-def fetch_lines(title, artist):
+def _search_lines(title, artist):
     form = urlencode({"s": " ".join(filter(None, (title, artist))), "type": 1, "limit": 3}).encode("ascii")
     headers = {"Content-Type": "application/x-www-form-urlencoded", "Referer": "https://music.163.com/"}
     for endpoint in ("cloudsearch/pc", "search/get"):
@@ -88,6 +88,19 @@ def fetch_lines(title, artist):
                 return lines
         except (OSError, ValueError, TypeError, RecursionError):
             continue
+    return []
+
+
+def fetch_lines(title, artist):
+    lines = _search_lines(title, artist)
+    if lines:
+        return lines
+
+    artist_part, _, title_part = artist.partition("/")
+    artist_part, title_part = artist_part.strip(), title_part.strip()
+    if artist_part and title_part:
+        # NetEase's Bluetooth lyrics can send the track as artist/title.
+        return _search_lines(title_part, artist_part)
     return []
 
 
