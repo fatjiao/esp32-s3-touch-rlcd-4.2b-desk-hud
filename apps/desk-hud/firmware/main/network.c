@@ -41,15 +41,19 @@ static struct {
 static void network_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
-    (void)data;
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        const ip_event_got_ip_t *ev = (const ip_event_got_ip_t *)data;
         atomic_store(&connected, true);
-        ESP_LOGI(TAG, "Wi-Fi has an IP address");
+        ESP_LOGI(TAG, "Wi-Fi connected, IP=" IPSTR, IP2STR(&ev->ip_info.ip));
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        atomic_store(&reconnect, true);
     } else if ((base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) ||
                (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP)) {
         atomic_store(&connected, false);
         atomic_fetch_add(&link_generation, 1);
         if (base == WIFI_EVENT) {
+            const wifi_event_sta_disconnected_t *ev = (const wifi_event_sta_disconnected_t *)data;
+            ESP_LOGW(TAG, "Wi-Fi disconnected (reason=%u), retrying...", ev ? ev->reason : 0);
             atomic_store(&reconnect, true);
         }
     }
@@ -177,14 +181,25 @@ esp_err_t desk_hud_network_start(void)
                         ESP_ERR_INVALID_ARG, TAG, "Wi-Fi credentials exceed field limits");
     memcpy(config.sta.ssid, ssid, strlen(ssid));
     memcpy(config.sta.password, password, strlen(password));
+    config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    config.sta.pmf_cfg.capable = true;
+    config.sta.pmf_cfg.required = false;
 
-    ESP_RETURN_ON_ERROR(nvs_flash_init(), TAG, "NVS init");
+    esp_err_t nvs_err = nvs_flash_init();
+    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(TAG, "NVS partition mismatch (%s), erasing and re-initializing", esp_err_to_name(nvs_err));
+        ESP_RETURN_ON_ERROR(nvs_flash_erase(), TAG, "NVS erase");
+        nvs_err = nvs_flash_init();
+    }
+    ESP_RETURN_ON_ERROR(nvs_err, TAG, "NVS init");
     ESP_RETURN_ON_ERROR(esp_netif_init(), TAG, "Network stack init");
     ESP_RETURN_ON_ERROR(esp_event_loop_create_default(), TAG, "Event loop init");
     ESP_RETURN_ON_FALSE(esp_netif_create_default_wifi_sta(), ESP_ERR_NO_MEM, TAG, "STA interface");
 
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_wifi_init(&init), TAG, "Wi-Fi init");
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_START,
+                                                  network_event, NULL), TAG, "Wi-Fi start handler");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
                                                   network_event, NULL), TAG, "Wi-Fi handler");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, network_event, NULL),
@@ -193,6 +208,7 @@ esp_err_t desk_hud_network_start(void)
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "STA mode");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &config), TAG, "STA config");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "STA start");
+    ESP_LOGI(TAG, "Wi-Fi STA started, connecting to SSID \"%s\"", ssid);
 
     bridge_queue = xQueueCreate(1, sizeof(bridge_result_t));
     ESP_RETURN_ON_FALSE(bridge_queue, ESP_ERR_NO_MEM, TAG, "Bridge queue");
