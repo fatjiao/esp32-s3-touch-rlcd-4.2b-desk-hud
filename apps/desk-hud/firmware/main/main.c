@@ -5,10 +5,12 @@
 #include "ble_music.h"
 #include "bsp/esp32_s3_touch_rlcd_4_2b.h"
 #include "desk_hud_ui.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "ext_io.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "network.h"
 #include "nvs_flash.h"
@@ -128,6 +130,10 @@ static void update_wifi(void)
 
 static void local_task(void *arg)
 {
+    // Wait until network and BLE initialization have finished before polling their state.
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    ESP_LOGI(TAG, "local_task started, free internal heap=%u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+
     bool battery_ready = arg != NULL;
     bool rtc_ready = check_peripheral("RTC init", pcf_init());
     bool sht_ready = check_peripheral("SHTC3 init", shtc3_init());
@@ -268,11 +274,19 @@ void app_main(void)
     desk_hud_ui_set_music_command_cb(ble_music_command);
     bsp_display_unlock();
 
+    TaskHandle_t local_worker = NULL;
+    void *local_arg = battery_ready ? &battery_ready : NULL;
+    if (xTaskCreateWithCaps(local_task, "hud_local", 6144, local_arg, 4, &local_worker,
+                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS &&
+        xTaskCreate(local_task, "hud_local", 6144, local_arg, 4, &local_worker) != pdPASS) {
+        ESP_LOGE(TAG, "Could not start local sensor task");
+    }
+
     if (check_peripheral("NVS init", init_nvs())) {
         check_peripheral("Network start", desk_hud_network_start());
         check_peripheral("BLE music start", ble_music_init());
     }
-    if (xTaskCreate(local_task, "hud_local", 5120, battery_ready ? &battery_ready : NULL, 4, NULL) != pdPASS) {
-        ESP_LOGE(TAG, "Could not start local sensor task");
+    if (local_worker) {
+        xTaskNotifyGive(local_worker);
     }
 }

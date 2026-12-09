@@ -6,6 +6,7 @@
 
 #include "esp_check.h"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -13,6 +14,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "nvs.h"
@@ -26,6 +28,7 @@
 #define WIFI_NVS_KEY "credentials"
 
 static const char *TAG = "desk_hud_net";
+static atomic_bool network_ready;
 static atomic_bool connected;
 static atomic_bool reconnect = true;
 static atomic_bool time_sync_pending;
@@ -159,7 +162,7 @@ static bool fetch_body(const char *url, int timeout_ms, char *body, size_t capac
 static bool poll_bridge(desk_hud_bridge_data_t *out)
 {
     static char body[BRIDGE_BODY_CAPACITY];
-    return fetch_body(CONFIG_DESK_HUD_BRIDGE_URL, 1500, body, sizeof(body)) &&
+    return fetch_body(CONFIG_DESK_HUD_BRIDGE_URL, 2500, body, sizeof(body)) &&
            desk_hud_bridge_parse(body, out) && out->online;
 }
 
@@ -476,6 +479,14 @@ static void network_task(void *arg)
     }
 }
 
+static QueueHandle_t create_result_queue(UBaseType_t item_size)
+{
+    QueueHandle_t queue = xQueueCreateWithCaps(1, item_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (queue) return queue;
+
+    return xQueueCreateWithCaps(1, item_size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
 esp_err_t desk_hud_network_start(void)
 {
     wifi_credentials_t credentials;
@@ -498,11 +509,11 @@ esp_err_t desk_hud_network_start(void)
     }
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "STA start");
 
-    bridge_queue = xQueueCreate(1, sizeof(bridge_result_t));
+    bridge_queue = create_result_queue(sizeof(bridge_result_t));
     kline_requests = xQueueCreate(1, sizeof(kline_request_t));
-    kline_results = xQueueCreate(1, sizeof(kline_result_t));
+    kline_results = create_result_queue(sizeof(kline_result_t));
     lyrics_requests = xQueueCreate(1, sizeof(lyrics_request_t));
-    lyrics_results = xQueueCreate(1, sizeof(lyrics_result_t));
+    lyrics_results = create_result_queue(sizeof(lyrics_result_t));
     wifi_requests = xQueueCreate(2, sizeof(wifi_request_t));
     wifi_results = xQueueCreate(1, sizeof(desk_hud_wifi_state_t));
     TaskHandle_t kline_worker = NULL;
@@ -510,19 +521,26 @@ esp_err_t desk_hud_network_start(void)
     TaskHandle_t network_worker = NULL;
     if (bridge_queue && kline_requests && kline_results && lyrics_requests && lyrics_results &&
         wifi_requests && wifi_results &&
-        xTaskCreate(kline_task, "hud_kline", 6144, NULL, 3, &kline_worker) == pdPASS &&
-        xTaskCreate(lyrics_task, "hud_lyrics", 7168, NULL, 3, &lyrics_worker) == pdPASS &&
+        xTaskCreateWithCaps(kline_task, "hud_kline", 6144, NULL, 3, &kline_worker,
+                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS &&
+        xTaskCreateWithCaps(lyrics_task, "hud_lyrics", 7168, NULL, 3, &lyrics_worker,
+                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS &&
         xTaskCreate(network_task, "hud_network", 6144, NULL, 3, &network_worker) == pdPASS &&
         xTaskCreate(wifi_task, "hud_wifi", 4096, configured ? (void *)1 : NULL, 3, NULL) == pdPASS) {
+        atomic_store(&network_ready, true);
         return ESP_OK;
     }
 
-    TaskHandle_t workers[] = {kline_worker, lyrics_worker, network_worker};
-    for (size_t i = 0; i < sizeof(workers) / sizeof(workers[0]); ++i) {
-        if (workers[i]) vTaskDelete(workers[i]);
+    if (kline_worker) vTaskDeleteWithCaps(kline_worker);
+    if (lyrics_worker) vTaskDeleteWithCaps(lyrics_worker);
+    if (network_worker) vTaskDelete(network_worker);
+
+    QueueHandle_t *result_queues[] = {&bridge_queue, &kline_results, &lyrics_results};
+    for (size_t i = 0; i < sizeof(result_queues) / sizeof(result_queues[0]); ++i) {
+        if (*result_queues[i]) vQueueDeleteWithCaps(*result_queues[i]);
+        *result_queues[i] = NULL;
     }
-    QueueHandle_t *queues[] = {&bridge_queue, &kline_requests, &kline_results, &lyrics_requests,
-                               &lyrics_results, &wifi_requests, &wifi_results};
+    QueueHandle_t *queues[] = {&kline_requests, &lyrics_requests, &wifi_requests, &wifi_results};
     for (size_t i = 0; i < sizeof(queues) / sizeof(queues[0]); ++i) {
         if (*queues[i]) vQueueDelete(*queues[i]);
         *queues[i] = NULL;
@@ -555,7 +573,7 @@ bool desk_hud_network_read_bridge(desk_hud_bridge_data_t *out)
 bool desk_hud_network_request_kline(const char *symbol)
 {
     static const char *const supported[] = {"NQ", "ES", "BTC", "GC", "HSI", "IF", "IM"};
-    if (!kline_requests) {
+    if (!atomic_load(&network_ready)) {
         return false;
     }
     for (size_t i = 0; i < sizeof(supported) / sizeof(supported[0]); ++i) {
@@ -587,12 +605,12 @@ bool desk_hud_network_read_kline(desk_hud_kline_t *out)
 bool desk_hud_network_scan_wifi(void)
 {
     wifi_request_t request = {.scan = true};
-    return wifi_requests && xQueueSend(wifi_requests, &request, 0) == pdTRUE;
+    return atomic_load(&network_ready) && xQueueSend(wifi_requests, &request, 0) == pdTRUE;
 }
 
 bool desk_hud_network_connect_wifi(const char *ssid, const char *password)
 {
-    if (!wifi_requests || !ssid[0] || strlen(ssid) > DESK_HUD_WIFI_SSID_BYTES ||
+    if (!atomic_load(&network_ready) || !ssid[0] || strlen(ssid) > DESK_HUD_WIFI_SSID_BYTES ||
         strlen(password) > DESK_HUD_WIFI_PASSWORD_BYTES) return false;
     wifi_request_t request = {0};
     strcpy(request.credentials.ssid, ssid);
