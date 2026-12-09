@@ -24,6 +24,7 @@ LV_FONT_DECLARE(desk_hud_font_cn_14);
 #define BATTERY_FILL_WIDTH 22
 #define QUOTA_SEGMENT_COUNT 10
 #define MUSIC_PROGRESS_WIDTH 266
+#define WIFI_ROW_HEIGHT 34
 
 typedef struct {
     lv_obj_t *reset, *percent, *segments[QUOTA_SEGMENT_COUNT];
@@ -48,6 +49,7 @@ static struct {
     lv_obj_t *pc_value[3], *pc_fill[3], *uptime;
     lv_obj_t *io_buttons[DESK_HUD_EXT_IO_COUNT][4], *io_readings[DESK_HUD_EXT_IO_COUNT];
     lv_obj_t *wifi_overlay, *wifi_list, *wifi_status, *wifi_entry, *wifi_ssid, *password, *keyboard;
+    lv_obj_t *wifi_scan, *wifi_connect;
     lv_obj_t *wifi_rows[DESK_HUD_WIFI_MAX_APS], *wifi_names[DESK_HUD_WIFI_MAX_APS];
     lv_obj_t *wifi_signal[DESK_HUD_WIFI_MAX_APS];
     lv_obj_t *music_title, *music_artist, *music_status, *music_progress, *music_lines[3];
@@ -545,6 +547,259 @@ static void close_quote(lv_event_t *event)
     hide(ui.overlay, true);
 }
 
+static bool wifi_busy(void)
+{
+    return ui.wifi_data.status == DESK_HUD_WIFI_SCANNING ||
+           ui.wifi_data.status == DESK_HUD_WIFI_CONNECTING;
+}
+
+static const char *wifi_status_text(void)
+{
+    switch (ui.wifi_data.status) {
+        case DESK_HUD_WIFI_SCANNING: return "正在扫描";
+        case DESK_HUD_WIFI_SCAN_READY:
+            return ui.wifi_data.count ? "请选择网络" : "未找到网络";
+        case DESK_HUD_WIFI_SCAN_FAILED: return "扫描失败，请重试";
+        case DESK_HUD_WIFI_CONNECTING: return "正在连接";
+        case DESK_HUD_WIFI_CONNECTED: return "连接成功";
+        case DESK_HUD_WIFI_CONNECT_FAILED: return "连接失败，请重试";
+        case DESK_HUD_WIFI_SAVE_FAILED: return "保存失败，请重试";
+        default: return "点扫描查找网络";
+    }
+}
+
+static void show_wifi_keyboard(bool show)
+{
+    hide(ui.keyboard, !show);
+    hide(ui.wifi_list, show);
+    lv_obj_set_y(ui.wifi_entry, show ? 66 : 252);
+    lv_keyboard_set_textarea(ui.keyboard, show ? ui.password : NULL);
+}
+
+static void render_wifi(void)
+{
+    bool selected = ui.wifi_selected.ssid[0] != '\0';
+    bool busy = wifi_busy();
+    set_text(ui.wifi_status, wifi_status_text());
+    hide(ui.wifi_scan, busy);
+    hide(ui.wifi_connect, !selected || busy);
+    hide(ui.wifi_entry, !selected || !ui.wifi_selected.secured);
+    lv_obj_set_height(ui.wifi_list, selected && ui.wifi_selected.secured ? 184 : 225);
+    set_text(ui.wifi_ssid, ui.wifi_selected.ssid);
+    for (unsigned i = 0; i < DESK_HUD_WIFI_MAX_APS; i++) {
+        const desk_hud_wifi_ap_t *ap = &ui.wifi_data.aps[i];
+        bool available = i < ui.wifi_data.count && ap->ssid[0];
+        hide(ui.wifi_rows[i], !available);
+        if (!available) continue;
+        set_text(ui.wifi_names[i], ap->ssid);
+        lv_label_set_text_fmt(ui.wifi_signal[i], "%s  %d dBm",
+                              ap->secured ? "已加密" : "无密码", (int)ap->rssi);
+        invert(ui.wifi_rows[i], selected && strcmp(ui.wifi_selected.ssid, ap->ssid) == 0);
+    }
+}
+
+static void open_wifi(lv_event_t *event)
+{
+    (void)event;
+    render_wifi();
+    hide(ui.wifi_overlay, false);
+}
+
+static void close_wifi(lv_event_t *event)
+{
+    (void)event;
+    show_wifi_keyboard(false);
+    lv_textarea_set_text(ui.password, "");
+    ui.wifi_selected = (desk_hud_wifi_ap_t){0};
+    hide(ui.wifi_overlay, true);
+}
+
+static void scan_wifi(lv_event_t *event)
+{
+    (void)event;
+    if (wifi_busy()) return;
+    if (!ui.wifi_scan_callback || !ui.wifi_scan_callback()) {
+        set_text(ui.wifi_status, "未能开始扫描，请重试");
+        return;
+    }
+    ui.wifi_data = (desk_hud_wifi_state_t){.status = DESK_HUD_WIFI_SCANNING};
+    ui.wifi_selected = (desk_hud_wifi_ap_t){0};
+    show_wifi_keyboard(false);
+    lv_textarea_set_text(ui.password, "");
+    render_wifi();
+    lv_obj_scroll_to_y(ui.wifi_list, 0, LV_ANIM_OFF);
+}
+
+static void edit_wifi_password(lv_event_t *event)
+{
+    (void)event;
+    if (!wifi_busy() && ui.wifi_selected.secured) show_wifi_keyboard(true);
+}
+
+static void select_wifi(lv_event_t *event)
+{
+    uintptr_t index = (uintptr_t)lv_event_get_user_data(event);
+    if (wifi_busy() || index >= ui.wifi_data.count || index >= DESK_HUD_WIFI_MAX_APS) return;
+    const desk_hud_wifi_ap_t *ap = &ui.wifi_data.aps[index];
+    if (!ap->ssid[0]) return;
+    if (strcmp(ui.wifi_selected.ssid, ap->ssid) != 0) {
+        lv_textarea_set_text(ui.password, "");
+        lv_keyboard_set_mode(ui.keyboard, LV_KEYBOARD_MODE_USER_1);
+    }
+    ui.wifi_selected = *ap;
+    render_wifi();
+    set_text(ui.wifi_status, ap->secured ? "请输入密码" : "无密码，点连接");
+    show_wifi_keyboard(ap->secured);
+}
+
+static void connect_wifi(lv_event_t *event)
+{
+    (void)event;
+    if (wifi_busy() || !ui.wifi_selected.ssid[0]) return;
+    const char *password = ui.wifi_selected.secured ? lv_textarea_get_text(ui.password) : "";
+    size_t length = strlen(password);
+    if (ui.wifi_selected.secured &&
+        (length < 8 || length > DESK_HUD_WIFI_PASSWORD_BYTES ||
+         (length == DESK_HUD_WIFI_PASSWORD_BYTES && strspn(password, "0123456789abcdefABCDEF") != length))) {
+        set_text(ui.wifi_status, "请输入8至63位密码或64位十六进制密钥");
+        show_wifi_keyboard(true);
+        return;
+    }
+    if (!ui.wifi_connect_callback || !ui.wifi_connect_callback(ui.wifi_selected.ssid, password)) {
+        set_text(ui.wifi_status, "未能开始连接，请重试");
+        return;
+    }
+    ui.wifi_data.status = DESK_HUD_WIFI_CONNECTING;
+    show_wifi_keyboard(false);
+    lv_textarea_set_text(ui.password, "");
+    render_wifi();
+}
+
+static const char *const wifi_keys_lower[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+    "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
+    "a", "s", "d", "f", "g", "h", "j", "k", "l", "\n",
+    "z", "x", "c", "v", "b", "n", "m", "\n",
+    "大写", "符号", "空格", "退格", "完成", ""
+};
+
+static const char *const wifi_keys_upper[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+    "A", "S", "D", "F", "G", "H", "J", "K", "L", "\n",
+    "Z", "X", "C", "V", "B", "N", "M", "\n",
+    "小写", "符号", "空格", "退格", "完成", ""
+};
+
+static const char *const wifi_keys_symbols[] = {
+    "!", "@", "#", "$", "%", "^", "&", "*", "\n",
+    "(", ")", "-", "_", "=", "+", "[", "]", "\n",
+    "{", "}", "\\", "|", ";", ":", "'", "\"", "\n",
+    ",", ".", "<", ">", "/", "?", "`", "~", "\n",
+    "小写", "大写", "空格", "退格", "完成", ""
+};
+
+#define WIFI_COMMAND_KEY (LV_BUTTONMATRIX_CTRL_CLICK_TRIG | LV_BUTTONMATRIX_CTRL_NO_REPEAT)
+/* Control maps omit row breaks and start with 36 or 32 character keys. */
+static const lv_buttonmatrix_ctrl_t wifi_keys_letters_ctrl[] = {
+    [36] = WIFI_COMMAND_KEY, [37] = WIFI_COMMAND_KEY, [38] = WIFI_COMMAND_KEY,
+    [39] = WIFI_COMMAND_KEY, [40] = WIFI_COMMAND_KEY,
+};
+static const lv_buttonmatrix_ctrl_t wifi_keys_symbols_ctrl[] = {
+    [32] = WIFI_COMMAND_KEY, [33] = WIFI_COMMAND_KEY, [34] = WIFI_COMMAND_KEY,
+    [35] = WIFI_COMMAND_KEY, [36] = WIFI_COMMAND_KEY,
+};
+#undef WIFI_COMMAND_KEY
+
+static void wifi_key_pressed(lv_event_t *event)
+{
+    lv_obj_t *keyboard = lv_event_get_current_target(event);
+    const char *key = lv_buttonmatrix_get_button_text(keyboard, lv_buttonmatrix_get_selected_button(keyboard));
+    lv_obj_t *password = lv_keyboard_get_textarea(keyboard);
+    if (!key || !password) return;
+    if (strcmp(key, "大写") == 0) lv_keyboard_set_mode(keyboard, LV_KEYBOARD_MODE_USER_2);
+    else if (strcmp(key, "小写") == 0) lv_keyboard_set_mode(keyboard, LV_KEYBOARD_MODE_USER_1);
+    else if (strcmp(key, "符号") == 0) lv_keyboard_set_mode(keyboard, LV_KEYBOARD_MODE_USER_3);
+    else if (strcmp(key, "完成") == 0) show_wifi_keyboard(false);
+    else if (strcmp(key, "退格") == 0) lv_textarea_delete_char(password);
+    else lv_textarea_add_text(password, strcmp(key, "空格") == 0 ? " " : key);
+}
+
+static void build_wifi(void)
+{
+    ui.wifi_overlay = box(ui.root, 0, 0, 400, 300, 0);
+    lv_obj_add_flag(ui.wifi_overlay, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_text_font(ui.wifi_overlay, DESK_HUD_FONT_CN, 0);
+    label(ui.wifi_overlay, 10, 15, 148, "无线网络");
+    ui.wifi_scan = action(ui.wifi_overlay, 166, 6, 72, 34, "扫描", scan_wifi, 0);
+    ui.wifi_connect = action(ui.wifi_overlay, 242, 6, 72, 34, "连接", connect_wifi, 0);
+    action(ui.wifi_overlay, 318, 6, 72, 34, "关闭", close_wifi, 0);
+    ui.wifi_status = label(ui.wifi_overlay, 10, 45, 380, "");
+    ui.wifi_list = box(ui.wifi_overlay, 10, 64, 380, 225, 0);
+    lv_obj_add_flag(ui.wifi_list, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(ui.wifi_list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(ui.wifi_list, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_bg_color(ui.wifi_list, lv_color_black(), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(ui.wifi_list, LV_OPA_COVER, LV_PART_SCROLLBAR);
+    lv_obj_set_style_width(ui.wifi_list, 3, LV_PART_SCROLLBAR);
+    for (unsigned i = 0; i < DESK_HUD_WIFI_MAX_APS; i++) {
+        lv_obj_t *row = box(ui.wifi_list, 0, i * WIFI_ROW_HEIGHT, 374, WIFI_ROW_HEIGHT - 2, 1);
+        ui.wifi_rows[i] = row;
+        ui.wifi_names[i] = label(row, 7, 8, 246, "");
+        lv_obj_set_height(ui.wifi_names[i], 16);
+        ui.wifi_signal[i] = label(row, 255, 8, 111, "");
+        lv_obj_set_style_text_align(ui.wifi_signal[i], LV_TEXT_ALIGN_RIGHT, 0);
+        click(row, select_wifi, i);
+    }
+    ui.wifi_entry = box(ui.wifi_overlay, 10, 252, 380, 38, 0);
+    ui.wifi_ssid = label(ui.wifi_entry, 0, 10, 148, "");
+    lv_obj_set_height(ui.wifi_ssid, 16);
+    ui.password = lv_textarea_create(ui.wifi_entry);
+    lv_obj_remove_style_all(ui.password);
+    lv_textarea_set_one_line(ui.password, true);
+    lv_obj_set_pos(ui.password, 154, 0);
+    lv_obj_set_size(ui.password, 226, 36);
+    invert(ui.password, false);
+    lv_obj_set_style_bg_opa(ui.password, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(ui.password, lv_color_black(), 0);
+    lv_obj_set_style_border_width(ui.password, 1, 0);
+    lv_obj_set_style_pad_hor(ui.password, 6, 0);
+    lv_obj_set_style_pad_ver(ui.password, 7, 0);
+    lv_obj_set_style_text_font(ui.password, DESK_HUD_FONT_CN, 0);
+    lv_obj_set_style_border_side(ui.password, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR | LV_STATE_FOCUSED);
+    lv_obj_set_style_border_width(ui.password, 1, LV_PART_CURSOR | LV_STATE_FOCUSED);
+    lv_obj_set_style_border_color(ui.password, lv_color_black(), LV_PART_CURSOR | LV_STATE_FOCUSED);
+    lv_textarea_set_password_mode(ui.password, true);
+    lv_textarea_set_password_show_time(ui.password, 0);
+    lv_textarea_set_password_bullet(ui.password, "*");
+    lv_textarea_set_max_length(ui.password, DESK_HUD_WIFI_PASSWORD_BYTES);
+    lv_textarea_set_placeholder_text(ui.password, "点此输入密码");
+    lv_obj_set_style_text_opa(ui.password, LV_OPA_COVER, LV_PART_TEXTAREA_PLACEHOLDER);
+    click(ui.password, edit_wifi_password, 0);
+
+    ui.keyboard = lv_keyboard_create(ui.wifi_overlay);
+    lv_obj_remove_style_all(ui.keyboard);
+    lv_obj_set_pos(ui.keyboard, 10, 112);
+    lv_obj_set_size(ui.keyboard, 380, 178);
+    lv_obj_set_style_pad_gap(ui.keyboard, 3, 0);
+    lv_obj_set_style_text_font(ui.keyboard, DESK_HUD_FONT_CN, LV_PART_ITEMS);
+    lv_obj_set_style_text_color(ui.keyboard, lv_color_black(), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(ui.keyboard, lv_color_white(), LV_PART_ITEMS);
+    lv_obj_set_style_bg_opa(ui.keyboard, LV_OPA_COVER, LV_PART_ITEMS);
+    lv_obj_set_style_border_width(ui.keyboard, 1, LV_PART_ITEMS);
+    lv_obj_set_style_border_color(ui.keyboard, lv_color_black(), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(ui.keyboard, lv_color_black(), LV_PART_ITEMS | LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(ui.keyboard, lv_color_white(), LV_PART_ITEMS | LV_STATE_PRESSED);
+    lv_keyboard_set_map(ui.keyboard, LV_KEYBOARD_MODE_USER_1, wifi_keys_lower, wifi_keys_letters_ctrl);
+    lv_keyboard_set_map(ui.keyboard, LV_KEYBOARD_MODE_USER_2, wifi_keys_upper, wifi_keys_letters_ctrl);
+    lv_keyboard_set_map(ui.keyboard, LV_KEYBOARD_MODE_USER_3, wifi_keys_symbols, wifi_keys_symbols_ctrl);
+    lv_keyboard_set_mode(ui.keyboard, LV_KEYBOARD_MODE_USER_1);
+    lv_obj_remove_event_cb(ui.keyboard, lv_keyboard_def_event_cb);
+    lv_obj_add_event_cb(ui.keyboard, wifi_key_pressed, LV_EVENT_VALUE_CHANGED, NULL);
+    hide(ui.keyboard, true);
+    hide(ui.wifi_overlay, true);
+}
+
 static void build_home(lv_obj_t *tile)
 {
     lv_obj_t *clock = box(tile, 10, 8, 222, 186, 2);
@@ -808,6 +1063,7 @@ void desk_hud_ui_init(lv_obj_t *parent)
     lv_obj_set_height(ui.wifi, 18);
     lv_label_set_long_mode(ui.wifi, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(ui.wifi, LV_TEXT_ALIGN_RIGHT, 0);
+    click(ui.wifi, open_wifi, 0);
     ui.battery = label(ui.root, 322, 5, 36, "");
     lv_obj_set_height(ui.battery, 18);
     lv_label_set_long_mode(ui.battery, LV_LABEL_LONG_CLIP);
@@ -858,6 +1114,7 @@ void desk_hud_ui_init(lv_obj_t *parent)
         click(ui.nav[i], jump, i);
     }
     lv_obj_add_event_cb(ui.view, tile_changed, LV_EVENT_VALUE_CHANGED, NULL);
+    build_wifi();
     desk_hud_ui_set_page(0);
     desk_hud_ui_update(&ui.data);
 }
@@ -909,6 +1166,30 @@ void desk_hud_ui_set_ext_io_cb(desk_hud_ext_io_cb_t callback)
 void desk_hud_ui_set_kline_request_cb(desk_hud_kline_request_cb_t callback)
 {
     ui.kline_callback = callback;
+}
+
+void desk_hud_ui_set_wifi_callbacks(desk_hud_wifi_scan_cb_t scan, desk_hud_wifi_connect_cb_t connect)
+{
+    ui.wifi_scan_callback = scan;
+    ui.wifi_connect_callback = connect;
+}
+
+void desk_hud_ui_set_wifi(const desk_hud_wifi_state_t *state)
+{
+    if (!ui.root || !state) return;
+    /* A previous connection can recover just before the worker starts a queued scan. */
+    if (ui.wifi_data.status == DESK_HUD_WIFI_SCANNING && state->status == DESK_HUD_WIFI_CONNECTED) return;
+    ui.wifi_data = *state;
+    if (ui.wifi_data.count > DESK_HUD_WIFI_MAX_APS) ui.wifi_data.count = DESK_HUD_WIFI_MAX_APS;
+    for (unsigned i = 0; i < ui.wifi_data.count; i++) {
+        ui.wifi_data.aps[i].ssid[DESK_HUD_WIFI_SSID_BYTES] = '\0';
+    }
+    if (state->status == DESK_HUD_WIFI_CONNECTED) {
+        ui.wifi_selected = (desk_hud_wifi_ap_t){0};
+        show_wifi_keyboard(false);
+        lv_textarea_set_text(ui.password, "");
+    }
+    if (!lv_obj_has_flag(ui.wifi_overlay, LV_OBJ_FLAG_HIDDEN)) render_wifi();
 }
 
 void desk_hud_ui_set_music_command_cb(desk_hud_music_command_cb_t callback)
