@@ -11,8 +11,8 @@ from pathlib import Path
 
 from .remote import RemoteCache
 
-AGY_QUOTA_TTL = 60
-CODEX_QUOTA_TTL = 15
+AGY_QUOTA_TTL = 20
+CODEX_QUOTA_TTL = 20
 
 
 def empty_quota_windows() -> dict[str, int | float | None]:
@@ -114,23 +114,17 @@ def _latest_codex_limits(path: Path) -> dict:
     return {}
 
 
-def collect_codex_quota(sessions_dir: Path) -> dict[str, int | float | None]:
-    newest = None
-    newest_mtime = None
-    for path in sessions_dir.rglob("*.jsonl"):
-        try:
-            mtime = path.stat().st_mtime_ns
-        except OSError:
-            continue
-        if newest_mtime is None or mtime > newest_mtime:
-            newest = path
-            newest_mtime = mtime
-    if newest is not None:
-        try:
-            return parse_codex_quota(_latest_codex_limits(newest))
-        except OSError:
-            pass
-    return empty_quota_windows()
+def collect_codex_quota(sessions_dir: Path) -> dict[str, int | float | None] | None:
+    try:
+        sessions = sorted(sessions_dir.rglob("*.jsonl"),
+                          key=lambda path: path.stat().st_mtime_ns, reverse=True)
+        for path in sessions:
+            quota = parse_codex_quota(_latest_codex_limits(path))
+            if quota["h5_pct"] is not None or quota["week_pct"] is not None:
+                return quota
+    except OSError:
+        return None
+    return None
 
 
 def parse_antigravity_quota(doc: object) -> dict[str, int | float | None]:
@@ -176,32 +170,61 @@ def _antigravity_cli() -> str | None:
     return shutil.which("agy")
 
 
+def _agy_document(stdout: str) -> object:
+    try:
+        return json.loads(stdout)
+    except json.JSONDecodeError:
+        decoder = json.JSONDecoder()
+        for index, char in enumerate(stdout):
+            if char == "{":
+                try:
+                    document, _ = decoder.raw_decode(stdout, index)
+                    return document
+                except json.JSONDecodeError:
+                    continue
+        raise
+
+
 def collect_antigravity_quota() -> dict[str, int | float | None] | None:
     executable = _antigravity_cli()
     if not executable:
         return None
-    try:
-        process = subprocess.run(
-            [executable, "usage", "--json"],
-            capture_output=True,
-            check=True,
-            text=True,
-            encoding="utf-8-sig",
-            timeout=15,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        quota = parse_antigravity_quota(json.loads(process.stdout))
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    return quota if any(value is not None for value in quota.values()) else None
+    for attempt in range(2):
+        try:
+            process = subprocess.run(
+                [executable, "usage", "--json"],
+                capture_output=True,
+                check=True,
+                text=True,
+                encoding="utf-8-sig",
+                timeout=25,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            quota = parse_antigravity_quota(_agy_document(process.stdout))
+            if any(value is not None for value in quota.values()):
+                return quota
+        except (OSError, subprocess.SubprocessError, ValueError, OverflowError, RecursionError):
+            pass
+        if attempt == 0:
+            time.sleep(0.5)
+    return None
 
 
 def quota_cache() -> dict[str, RemoteCache]:
+    previous = empty_quota_windows()
+
+    def refresh_antigravity():
+        latest = collect_antigravity_quota()
+        if latest is None:
+            return None
+        previous.update({key: value for key, value in latest.items() if value is not None})
+        return previous.copy()
+
     return {
         "codex": RemoteCache(
             empty_quota_windows(),
             lambda: collect_codex_quota(Path.home() / ".codex" / "sessions"),
             CODEX_QUOTA_TTL,
         ),
-        "antigravity": RemoteCache(empty_quota_windows(), collect_antigravity_quota, AGY_QUOTA_TTL),
+        "antigravity": RemoteCache(empty_quota_windows(), refresh_antigravity, AGY_QUOTA_TTL),
     }

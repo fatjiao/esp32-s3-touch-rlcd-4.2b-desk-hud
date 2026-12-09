@@ -13,7 +13,7 @@ from .ai_status import clip
 from .remote import fetch_json
 
 
-MAX_BYTES = 3072
+MAX_BYTES = 8192
 MAX_QUERY_BYTES = 256
 MAX_LINE_BYTES = 160
 MAX_CACHE_ENTRIES = 128
@@ -41,6 +41,8 @@ def parse_lrc(lrc):
             end = match.end()
         if stamps:
             text = clip(row[end:].strip(), MAX_LINE_BYTES)
+            if not text:
+                continue
             for stamp in stamps:
                 lines[stamp] = text
     return [{"ms": stamp, "text": text} for stamp, text in sorted(lines.items())]

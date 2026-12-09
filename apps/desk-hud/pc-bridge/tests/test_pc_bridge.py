@@ -378,6 +378,15 @@ class CollectorTests(unittest.TestCase):
                 default_path.write_bytes(b"not a database")
                 self.assertEqual(ai_status.collect_antigravity(), ai_status.entry())
 
+    def test_parse_lrc_skips_empty_timestamp_rows(self):
+        lrc = ("[offset:100]\n[00:07.321]First line\n[00:07.321]\n"
+               "[00:45.12]\n[00:50.00][00:55.00] \t\n[01:02.40][01:05.4]Second line")
+        self.assertEqual(lyrics.parse_lrc(lrc), [
+            dict(ms=7421, text="First line"),
+            dict(ms=62500, text="Second line"),
+            dict(ms=65500, text="Second line"),
+        ])
+
     def test_netease_cloudsearch_posts_form_and_fetches_timed_lyrics(self):
         title, artist = "\u96e8\u5929", "\u5b59\u71d5\u59ff"
         searches = {"result": {"songs": [{"id": 123, "name": title, "ar": [{"name": artist}]}]}}

@@ -4,6 +4,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#endif
+
 LV_FONT_DECLARE(desk_hud_font_cn_14);
 #ifndef DESK_HUD_FONT_CN
 #define DESK_HUD_FONT_CN (&desk_hud_font_cn_14)
@@ -37,12 +41,27 @@ static const char *const pages[] = {"首页", "AI状态", "用量", "行情", "�
 static const char *const tabs[] = {"1首页", "2AI", "3用量", "4行情", "5电脑", "6IO", "7音乐"};
 static const char *const weekdays[] = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
 
+static const uint8_t halftone_pixels[] = {
+    0xff, 0xff, 0xff, 0xff,  /* BGRA palette entry 0: opaque white */
+    0x00, 0x00, 0x00, 0xff,  /* BGRA palette entry 1: opaque black */
+    0x88, 0x22, 0x88, 0x22, 0x88, 0x22, 0x88, 0x22,  /* MSB first, 25% black */
+};
+
+static const lv_image_dsc_t halftone_image = {
+    .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_I1, .w = 8, .h = 8, .stride = 1},
+    .data_size = sizeof(halftone_pixels),
+    .data = halftone_pixels,
+};
+
 static struct {
     lv_obj_t *root, *view, *tiles[PAGE_COUNT], *nav[PAGE_COUNT], *page_tag, *pill, *wifi;
     lv_obj_t *battery, *battery_fill;
-    lv_obj_t *clock, *seconds, *date, *outdoor, *indoor, *home_ai, *home_market;
+    lv_obj_t *clock, *seconds, *date, *weekday, *home_system;
+    lv_obj_t *outdoor_title, *outdoor_temp, *outdoor_condition, *outdoor_cache;
+    lv_obj_t *outdoor_range, *outdoor_humidity, *indoor_temp, *indoor_humidity;
+    lv_obj_t *home_ai_state[2], *home_quote_symbol[2], *home_quote_change[2];
     lv_obj_t *cards[2], *ai_names[2], *ai_states[2], *titles[2], *updates[2], *bridge;
-    lv_obj_t *quota_view, *token_view, *usage_tabs[2];
+    lv_obj_t *quota_view, *token_view, *usage_tabs[2], *quota_today;
     quota_window_t quota_windows[2][2];
     lv_obj_t *usage_period, *usage_tokens, *usage_cost;
     lv_obj_t *usage_share[2], *usage_share_fill[2];
@@ -69,16 +88,26 @@ static struct {
     desk_hud_wifi_state_t wifi_data;
     desk_hud_wifi_ap_t wifi_selected;
     desk_hud_music_state_t music;
-    desk_hud_lyrics_t lyrics;
     char detail_symbol[13];
     uint8_t page;
     bool month, lyrics_loading;
 } ui;
 
+#ifdef ESP_PLATFORM
+EXT_RAM_BSS_ATTR
+#endif
+static desk_hud_lyrics_t music_lyrics;
+
 static void invert(lv_obj_t *obj, bool inverted)
 {
     lv_obj_set_style_bg_color(obj, inverted ? lv_color_black() : lv_color_white(), 0);
     lv_obj_set_style_text_color(obj, inverted ? lv_color_white() : lv_color_black(), 0);
+}
+
+static void set_halftone(lv_obj_t *obj)
+{
+    lv_obj_set_style_bg_image_src(obj, &halftone_image, 0);
+    lv_obj_set_style_bg_image_tiled(obj, true, 0);
 }
 
 static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, int border)
@@ -166,42 +195,84 @@ static void title_text(lv_obj_t *obj, const char *title)
 #endif
 }
 
+static const char *home_weather_condition(const char *condition)
+{
+    static const struct { const char *code, *name; } conditions[] = {
+        {"Clear", "晴"}, {"Cloudy", "多云"}, {"Fog", "雾"},
+        {"Snow", "雪"}, {"Storm", "雷雨"}, {"Rain", "雨"},
+    };
+    for (unsigned i = 0; i < sizeof(conditions) / sizeof(conditions[0]); i++) {
+        if (strcmp(condition, conditions[i].code) == 0) return conditions[i].name;
+    }
+    return condition[0] ? condition : "--";
+}
+
 static void render_home(void)
 {
     const desk_hud_snapshot_t *d = &ui.data;
-    const char *time = d->clock.time[0] ? d->clock.time : "--:--:--";
-    lv_label_set_text_fmt(ui.clock, "%.5s", time);
-    lv_label_set_text(ui.seconds, strlen(time) == 8 ? time + 6 : "--");
-    lv_label_set_text_fmt(ui.date, "%s   %s", d->clock.date[0] ? d->clock.date : "----/--/--",
-                          d->clock.weekday < 7 && d->clock.date[0] ? weekdays[d->clock.weekday] : "");
-#ifdef DESK_HUD_FONT_CN
-    const char *city = d->weather.city_zh[0] ? d->weather.city_zh : d->weather.city;
-#else
-    const char *city = d->weather.city;
-#endif
-    if (d->weather.valid) {
-        lv_label_set_text_fmt(ui.outdoor, "室外 · %s\n%.1f°C  %s\n%.0f~%.0f°C\n湿度 %.0f%%%s",
-                              city, d->weather.temp_c, d->weather.condition,
-                              d->weather.low_c, d->weather.high_c, d->weather.humidity_pct,
-                              d->weather.stale ? " 缓存" : "");
-    } else lv_label_set_text_fmt(ui.outdoor, "室外 · %s\n--°C\n湿度 --%%", city);
+    const char *time = strlen(d->clock.time) == 8 ? d->clock.time : "--:--:--";
+    char text[64];
+    snprintf(text, sizeof(text), "%.5s", time);
+    set_text(ui.clock, text);
+    set_text(ui.seconds, time + 5);
+    set_text(ui.date, d->clock.date[0] ? d->clock.date : "---- -- --");
+    set_text(ui.weekday, d->clock.date[0] && d->clock.weekday < 7 ? weekdays[d->clock.weekday] : "--");
+
+    if (d->pc.cpu_valid || d->pc.mem_valid) {
+        char cpu[8] = "--", mem[8] = "--";
+        if (d->pc.cpu_valid) snprintf(cpu, sizeof(cpu), "%.0f%%", d->pc.cpu_pct);
+        if (d->pc.mem_valid) snprintf(mem, sizeof(mem), "%.0f%%", d->pc.mem_pct);
+        snprintf(text, sizeof(text), "CPU %s  MEM %s", cpu, mem);
+        set_text(ui.home_system, text);
+    } else set_text(ui.home_system, d->bridge_online ? "PC 桥接在线" : "PC 桥接离线");
+
+    const desk_hud_weather_t *weather = &d->weather;
+    const char *city = weather->city_zh[0] ? weather->city_zh : weather->city;
+    snprintf(text, sizeof(text), "室外%s%s", city[0] ? " · " : "", city);
+    set_text(ui.outdoor_title, text);
+    if (weather->valid) {
+        snprintf(text, sizeof(text), "%.1f°", weather->temp_c);
+        set_text(ui.outdoor_temp, text);
+        set_text(ui.outdoor_condition, home_weather_condition(weather->condition));
+        snprintf(text, sizeof(text), "%.0f~%.0f°", weather->low_c, weather->high_c);
+        set_text(ui.outdoor_range, text);
+        snprintf(text, sizeof(text), "湿%.0f%%", weather->humidity_pct);
+        set_text(ui.outdoor_humidity, text);
+    } else {
+        set_text(ui.outdoor_temp, "--°");
+        set_text(ui.outdoor_condition, "无数据");
+        set_text(ui.outdoor_range, "--~--°");
+        set_text(ui.outdoor_humidity, "湿--%");
+    }
+    set_text(ui.outdoor_cache, weather->valid && weather->stale ? "缓存" : "");
+
     if (d->indoor.valid) {
-        lv_label_set_text_fmt(ui.indoor, "室内 · SHTC3\n%.1f°C\n湿度 %.0f%%",
-                              d->indoor.temp_c, d->indoor.humidity_pct);
-    } else lv_label_set_text(ui.indoor, "室内 · SHTC3\n--°C\n湿度 --%");
-    char ticker[80] = "";
-    size_t used = 0;
+        snprintf(text, sizeof(text), "%.1f°", d->indoor.temp_c);
+        set_text(ui.indoor_temp, text);
+        snprintf(text, sizeof(text), "%.0f%%", d->indoor.humidity_pct);
+        set_text(ui.indoor_humidity, text);
+    } else {
+        set_text(ui.indoor_temp, "--°");
+        set_text(ui.indoor_humidity, "--%");
+    }
+
+    set_text(ui.home_ai_state[0], state_name(d->ai_status.codex.state));
+    set_text(ui.home_ai_state[1], state_name(d->ai_status.antigravity.state));
     unsigned shown = 0;
     for (unsigned pass = 0; pass < 2 && shown < 2; pass++) {
         for (unsigned i = 0; i < d->market_count && i < DESK_HUD_MARKET_MAX && shown < 2; i++) {
             const desk_hud_quote_t *q = &d->market[i];
             if (!q->valid || q->stale != (pass == 1)) continue;
-            used += (size_t)snprintf(ticker + used, sizeof(ticker) - used, "%s%s %+.2f%%%s",
-                                     shown ? "\n" : "", q->symbol, q->change_pct, q->stale ? " *" : "");
+            set_text(ui.home_quote_symbol[shown], q->symbol);
+            snprintf(text, sizeof(text), "%+.2f%%%s", q->change_pct, q->stale ? " *" : "");
+            set_text(ui.home_quote_change[shown], text);
             shown++;
         }
     }
-    lv_label_set_text(ui.home_market, shown ? ticker : "实时行情 ▸\n等待桥接数据");
+    for (unsigned i = shown; i < 2; i++) {
+        set_text(ui.home_quote_symbol[i], i == 0 ? "等待桥接数据" : "");
+        set_text(ui.home_quote_change[i], "");
+    }
 }
 
 static void render_ai(void)
@@ -229,7 +300,6 @@ static void render_ai(void)
     }
     lv_label_set_text_fmt(ui.pill, "%s %s", names[lead], state_name(agents[lead]->state));
     invert(ui.pill, active(agents[lead]->state));
-    lv_label_set_text_fmt(ui.home_ai, "AI 状态 ▸\n%s %s", names[lead], state_name(agents[lead]->state));
     lv_label_set_text(ui.bridge, d->bridge_online ? "PC 桥接：在线" : "PC 桥接：离线");
 }
 
@@ -246,8 +316,42 @@ static void render_quota_window(quota_window_t *window, bool valid, unsigned per
         lv_color_t color = i < filled ? lv_color_black() : lv_color_white();
         if (!lv_color_eq(lv_obj_get_style_bg_color(segment, LV_PART_MAIN), color)) {
             lv_obj_set_style_bg_color(segment, color, 0);
+            lv_obj_set_style_bg_image_opa(segment, i < filled ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
         }
     }
+}
+
+static void format_tokens(char *text, size_t size, uint64_t tokens, const char *unit)
+{
+    if (tokens >= 1000000000) {
+        snprintf(text, size, "%.3gB %s", (double)tokens / 1000000000, unit);
+    } else if (tokens >= 1000000) {
+        int decimals = tokens < 100000000 && tokens % 1000000 != 0 ? 1 : 0;
+        snprintf(text, size, "%.*fM %s", decimals, (double)tokens / 1000000, unit);
+    } else {
+        snprintf(text, size, "%" PRIu64 " %s", tokens, unit);
+    }
+}
+
+static bool has_daily_usage_source(const char *source)
+{
+    return source[0] && strcmp(source, "missing") != 0;
+}
+
+static void render_quota_today(const desk_hud_usage_t *usage)
+{
+    const desk_hud_usage_total_t *today = &usage->today;
+    if (!today->tokens && today->cost_usd == 0 &&
+        !has_daily_usage_source(usage->source.codex.daily) &&
+        !has_daily_usage_source(usage->source.antigravity.daily)) {
+        set_text(ui.quota_today, "--");
+        return;
+    }
+
+    char tokens[32], text[64];
+    format_tokens(tokens, sizeof(tokens), today->tokens, "tokens");
+    snprintf(text, sizeof(text), "%s  $%.2f", tokens, today->cost_usd);
+    set_text(ui.quota_today, text);
 }
 
 static void render_token_total(void)
@@ -256,14 +360,7 @@ static void render_token_total(void)
     const desk_hud_usage_total_t *total = ui.month ? &usage->month : &usage->today;
     char text[32];
     set_text(ui.usage_period, ui.month ? "本月" : "今日");
-    if (total->tokens >= 1000000000) {
-        snprintf(text, sizeof(text), "%.3gB tok", (double)total->tokens / 1000000000);
-    } else if (total->tokens >= 1000000) {
-        int decimals = total->tokens < 100000000 && total->tokens % 1000000 != 0 ? 1 : 0;
-        snprintf(text, sizeof(text), "%.*fM tok", decimals, (double)total->tokens / 1000000);
-    } else {
-        snprintf(text, sizeof(text), "%" PRIu64 " tok", total->tokens);
-    }
+    format_tokens(text, sizeof(text), total->tokens, "tok");
     set_text(ui.usage_tokens, text);
     snprintf(text, sizeof(text), "$%.2f USD", total->cost_usd);
     set_text(ui.usage_cost, text);
@@ -290,6 +387,7 @@ static void render_usage(void)
         render_quota_window(&ui.quota_windows[i][1], quota->week_valid, quota->week_pct, quota->week_reset);
     }
 
+    render_quota_today(usage);
     render_token_total();
     uint64_t peak = 0;
     for (unsigned i = 0; i < DESK_HUD_WEEK_DAYS; i++) {
@@ -344,7 +442,7 @@ static void render_music(void)
     lv_obj_set_width(ui.music_progress, fill);
     hide(ui.music_progress, fill == 0);
 
-    const desk_hud_lyrics_t *lyrics = &ui.lyrics;
+    const desk_hud_lyrics_t *lyrics = &music_lyrics;
     int count = connected ? lyrics->count : 0;
     int current = -1;
     for (int i = 0; i < count && lyrics->ms[i] <= elapsed; i++) {
@@ -861,29 +959,81 @@ static void build_wifi(void)
     hide(ui.wifi_overlay, true);
 }
 
+static lv_obj_t *home_label(lv_obj_t *parent, int x, int y, int w, const lv_font_t *font,
+                            const char *text)
+{
+    lv_obj_t *obj = label(parent, x, y, w, text);
+    lv_obj_set_style_text_font(obj, font, 0);
+    lv_obj_set_height(obj, font->line_height);
+    return obj;
+}
+
 static void build_home(lv_obj_t *tile)
 {
-    lv_obj_t *clock = box(tile, 10, 8, 222, 186, 2);
-    label(clock, 8, 8, 196, "工作桌面提示台");
-    ui.clock = label(clock, 8, 60, 152, "");
-    lv_obj_set_style_text_font(ui.clock, DESK_HUD_FONT_CLOCK, 0);
-    ui.seconds = label(clock, 158, 92, 40, "");
+    set_halftone(tile);
+    const lv_font_t *font_cn = DESK_HUD_FONT_CN;
+    const lv_font_t *font_20 = font_cn;
+    const lv_font_t *font_24 = font_cn;
 #if LV_FONT_MONTSERRAT_20
-    lv_obj_set_style_text_font(ui.seconds, &lv_font_montserrat_20, 0);
+    font_20 = &lv_font_montserrat_20;
 #endif
-    box(clock, 8, 150, 202, 2, 1);
-    ui.date = label(clock, 8, 158, 202, "");
-    lv_obj_t *env = box(tile, 240, 8, 150, 186, 2);
-    ui.outdoor = label(env, 8, 7, 132, "");
-    box(env, 8, 98, 130, 2, 1);
-    ui.indoor = label(env, 8, 107, 132, "");
-#ifdef DESK_HUD_FONT_CN
-    lv_obj_set_style_text_font(ui.outdoor, DESK_HUD_FONT_CN, 0);
+#if LV_FONT_MONTSERRAT_24
+    font_24 = &lv_font_montserrat_24;
 #endif
-    lv_obj_t *ai = box(tile, 10, 200, 186, 44, 2);
-    lv_obj_t *market = box(tile, 204, 200, 186, 44, 2);
-    ui.home_ai = label(ai, 7, 5, 172, "");
-    ui.home_market = label(market, 7, 5, 172, "");
+    const lv_font_t *font_clock = DESK_HUD_FONT_CLOCK;
+    lv_obj_t *clock = box(tile, 10, 8, 236, 168, 0);
+    lv_obj_set_style_radius(clock, 12, 0);
+    invert(clock, true);
+    ui.date = home_label(clock, 14, 14, 140, font_cn, "");
+    lv_obj_t *weekday = box(clock, 174, 10, 48, 24, 0);
+    lv_obj_set_style_radius(weekday, LV_RADIUS_CIRCLE, 0);
+    ui.weekday = home_label(weekday, 0, (24 - font_cn->line_height) / 2, 48, font_cn, "");
+    lv_obj_set_style_text_align(ui.weekday, LV_TEXT_ALIGN_CENTER, 0);
+
+    const int baseline = 97;
+    ui.clock = home_label(clock, 14, baseline - font_clock->line_height + font_clock->base_line,
+                          160, font_clock, "");
+    lv_obj_set_style_text_align(ui.clock, LV_TEXT_ALIGN_RIGHT, 0);
+    ui.seconds = home_label(clock, 176, baseline - font_20->line_height + font_20->base_line,
+                            46, font_20, "");
+    box(clock, 14, 127, 208, 1, 0);
+    ui.home_system = home_label(clock, 14, 139, 208, font_cn, "");
+
+    lv_obj_t *outdoor = box(tile, 254, 8, 136, 96, 2);
+    lv_obj_set_style_radius(outdoor, 12, 0);
+    ui.outdoor_title = home_label(outdoor, 8, 6, 116, font_cn, "");
+    ui.outdoor_temp = home_label(outdoor, 8, 32, 73, font_24, "");
+    ui.outdoor_condition = home_label(outdoor, 81, 34, 43, font_cn, "");
+    ui.outdoor_cache = home_label(outdoor, 81, 50, 43, font_cn, "");
+    lv_obj_set_style_text_align(ui.outdoor_condition, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_align(ui.outdoor_cache, LV_TEXT_ALIGN_RIGHT, 0);
+    ui.outdoor_range = home_label(outdoor, 8, 66, 71, font_cn, "");
+    ui.outdoor_humidity = home_label(outdoor, 79, 66, 45, font_cn, "");
+    lv_obj_set_style_text_align(ui.outdoor_humidity, LV_TEXT_ALIGN_RIGHT, 0);
+
+    lv_obj_t *indoor = box(tile, 254, 110, 136, 66, 2);
+    lv_obj_set_style_radius(indoor, 12, 0);
+    home_label(indoor, 8, 6, 116, font_cn, "室内 · SHTC3");
+    ui.indoor_temp = home_label(indoor, 8, 28, 67, font_20, "");
+    ui.indoor_humidity = home_label(indoor, 75, 28, 49, font_20, "");
+    lv_obj_set_style_text_align(ui.indoor_humidity, LV_TEXT_ALIGN_RIGHT, 0);
+
+    lv_obj_t *ai = box(tile, 10, 184, 186, 56, 2);
+    lv_obj_t *market = box(tile, 204, 184, 186, 56, 2);
+    lv_obj_set_style_radius(ai, 10, 0);
+    lv_obj_set_style_radius(market, 10, 0);
+    home_label(ai, 8, 2, 166, font_cn, "AI 助手 ▸");
+    home_label(market, 8, 2, 166, font_cn, "实时行情 ▸");
+    const char *names[] = {"Codex", "Antigravity"};
+    for (unsigned i = 0; i < 2; i++) {
+        const int y = 18 + 16 * (int)i;
+        home_label(ai, 8, y, 103, font_cn, names[i]);
+        ui.home_ai_state[i] = home_label(ai, 111, y, 63, font_cn, "");
+        lv_obj_set_style_text_align(ui.home_ai_state[i], LV_TEXT_ALIGN_RIGHT, 0);
+        ui.home_quote_symbol[i] = home_label(market, 8, y, 92, font_cn, "");
+        ui.home_quote_change[i] = home_label(market, 100, y, 74, font_cn, "");
+        lv_obj_set_style_text_align(ui.home_quote_change[i], LV_TEXT_ALIGN_RIGHT, 0);
+    }
     click(ai, jump, 1);
     click(market, jump, 3);
 }
@@ -910,7 +1060,7 @@ static void build_quota(lv_obj_t *view)
     const char *names[] = {"CODEX", "ANTIGRAVITY"};
     const char *periods[] = {"5h 剩余", "周 剩余"};
     for (unsigned i = 0; i < 2; i++) {
-        lv_obj_t *card = box(view, 10 + 194 * i, 0, 186, 196, 2);
+        lv_obj_t *card = box(view, 10 + 194 * i, 0, 186, 168, 2);
         lv_obj_t *head = box(card, 0, 0, 182, 24, 0);
         invert(head, true);
         lv_obj_t *name = label(head, 0, 3, 182, names[i]);
@@ -919,14 +1069,14 @@ static void build_quota(lv_obj_t *view)
 #if LV_FONT_MONTSERRAT_16
         lv_obj_set_style_text_font(name, &lv_font_montserrat_16, 0);
 #endif
-        box(card, 8, 105, 166, 1, 1);
+        box(card, 8, 92, 166, 1, 1);
         for (unsigned j = 0; j < 2; j++) {
             quota_window_t *window = &ui.quota_windows[i][j];
-            int y = 31 + 81 * (int)j;
+            int y = 27 + 72 * (int)j;
             label(card, 8, y, 88, periods[j]);
             window->reset = label(card, 96, y, 78, "");
             lv_obj_set_style_text_align(window->reset, LV_TEXT_ALIGN_RIGHT, 0);
-            window->percent = label(card, 8, y + 18, 166, "--");
+            window->percent = label(card, 8, y + 16, 166, "--");
             lv_obj_set_style_text_align(window->percent, LV_TEXT_ALIGN_CENTER, 0);
 #if LV_FONT_MONTSERRAT_26
             lv_obj_set_style_text_font(window->percent, &lv_font_montserrat_26, 0);
@@ -934,10 +1084,19 @@ static void build_quota(lv_obj_t *view)
             lv_obj_set_style_text_font(window->percent, &lv_font_montserrat_24, 0);
 #endif
             for (unsigned segment = 0; segment < QUOTA_SEGMENT_COUNT; segment++) {
-                window->segments[segment] = box(card, 8 + 17 * segment, y + 54, 13, 13, 1);
+                window->segments[segment] = box(card, 8 + 17 * segment, y + 46, 13, 13, 1);
+                set_halftone(window->segments[segment]);
             }
         }
     }
+
+    lv_obj_t *today = box(view, 10, 174, 380, 28, 1);
+    lv_obj_set_style_radius(today, 8, 0);
+    const lv_font_t *font = DESK_HUD_FONT_CN;
+    int y = (26 - font->line_height) / 2;
+    home_label(today, 10, y, 70, font, "今日用量");
+    ui.quota_today = home_label(today, 88, y, 280, font, "--");
+    lv_obj_set_style_text_align(ui.quota_today, LV_TEXT_ALIGN_RIGHT, 0);
 }
 
 static void build_token_stats(lv_obj_t *view)
@@ -1141,6 +1300,7 @@ static void root_deleted(lv_event_t *event)
 {
     (void)event;
     memset(&ui, 0, sizeof(ui));
+    music_lyrics.count = 0;
 }
 
 void desk_hud_ui_init(lv_obj_t *parent)
@@ -1306,10 +1466,10 @@ void desk_hud_ui_set_music(const desk_hud_music_state_t *state, const desk_hud_l
 {
     if (!ui.root || !state) return;
     if (lyrics && lyrics->count && lyrics->count <= DESK_HUD_LYRICS_MAX_LINES) {
-        ui.lyrics = *lyrics;
+        music_lyrics = *lyrics;
     } else if (lyrics || strcmp(ui.music.title, state->title) != 0 ||
                strcmp(ui.music.artist, state->artist) != 0 || !state->connected) {
-        ui.lyrics.count = 0;
+        music_lyrics.count = 0;
     }
     ui.music = *state;
     ui.lyrics_loading = loading;

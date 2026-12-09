@@ -55,6 +55,62 @@ class CodexQuotaTests(unittest.TestCase):
             self.assertEqual(quota.collect_codex_quota(sessions),
                              quota_windows(week_pct=92, week_reset_at=1797166800))
 
+    def test_falls_back_when_newest_rollout_has_no_rate_limits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sessions = Path(directory)
+            older = sessions / "rollout-a.jsonl"
+            previous = sessions / "rollout-b.jsonl"
+            newest = sessions / "rollout-c.jsonl"
+            older.write_text(codex_event(primary={"window_minutes": 10080, "used_percent": 8}),
+                             encoding="utf-8")
+            previous.write_text(codex_event(primary={"window_minutes": 300, "used_percent": 100}),
+                                encoding="utf-8")
+            newest.write_text(json.dumps({"payload": {"text": "new conversation"}}) + "\n",
+                              encoding="utf-8")
+            os.utime(older, ns=(1000000000000, 1000000000000))
+            os.utime(previous, ns=(1000000000100, 1000000000100))
+            os.utime(newest, ns=(1000000000200, 1000000000200))
+
+            self.assertEqual(quota.collect_codex_quota(sessions), quota_windows(h5_pct=0))
+
+    def test_background_refresh_keeps_last_result_when_empty_or_unreadable(self):
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(Path, "home", return_value=Path(directory)),
+              patch("collectors.remote.threading.Thread") as worker,
+              patch("collectors.remote.time.monotonic", return_value=10) as now):
+            sessions = Path(directory) / ".codex" / "sessions"
+            sessions.mkdir(parents=True)
+            self.assertIsNone(quota.collect_codex_quota(sessions))
+            rollout = sessions / "rollout.jsonl"
+            rollout.write_text(codex_event(primary={"window_minutes": 300, "used_percent": 12}),
+                               encoding="utf-8")
+            cache = quota.quota_cache()["codex"]
+            self.assertIsNone(cache.read()["h5_pct"])
+            worker.call_args.kwargs["target"]()
+            last = {**quota_windows(h5_pct=88), "stale": False}
+            self.assertEqual(cache.read(), last)
+
+            rollout.write_text(codex_event(primary={"window_minutes": 300, "resets_at": 1797166800}),
+                               encoding="utf-8")
+            self.assertIsNone(quota.collect_codex_quota(sessions))
+            now.return_value = 29
+            self.assertEqual(cache.read(), last)
+            self.assertEqual(worker.call_count, 1)
+            now.return_value = 30
+            self.assertEqual(cache.read(), last)
+            self.assertEqual(worker.call_count, 2)
+            worker.call_args.kwargs["target"]()
+            stale = {**last, "stale": True}
+            self.assertEqual(cache.read(), stale)
+
+            with patch.object(Path, "open", side_effect=OSError("unreadable session")):
+                self.assertIsNone(quota.collect_codex_quota(sessions))
+                now.return_value = 50
+                self.assertEqual(cache.read(), stale)
+                self.assertEqual(worker.call_count, 3)
+                worker.call_args.kwargs["target"]()
+                self.assertEqual(cache.read(), stale)
+
     def test_window_duration_rounding_and_clamping(self):
         self.assertEqual(quota.parse_codex_quota({
             "primary": {"window_minutes": 10080, "used_percent": 120},
@@ -114,19 +170,33 @@ class AntigravityQuotaTests(unittest.TestCase):
                 ))
                 self.assertEqual(quota.collect_antigravity_quota(), quota_windows(h5_pct=100, week_pct=61))
                 self.assertEqual(run.call_args.args[0], [str(installed), "usage", "--json"])
-                self.assertEqual(run.call_args.kwargs["timeout"], 15)
+                self.assertEqual(run.call_args.kwargs["timeout"], 25)
                 self.assertEqual(run.call_args.kwargs["creationflags"],
                                  getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 which.assert_not_called()
                 installed.unlink()
                 which.return_value = "agy"
-                run.side_effect = subprocess.TimeoutExpired("agy", 15)
+                run.side_effect = subprocess.TimeoutExpired("agy", 25)
                 self.assertIsNone(quota.collect_antigravity_quota())
+                self.assertEqual(run.call_count, 3)
                 which.assert_called_once_with("agy")
+
+    def test_prefixed_stdout_and_retry(self):
+        document = json.dumps(agy_document(agy_group("Gemini Models", weekly=0.61)))
+        success = Mock(stdout="warning {invalid}\n" + document)
+        for failure in (subprocess.CalledProcessError(1, "agy"), Mock(stdout="{}"),
+                        Mock(stdout="invalid"), OSError("unavailable")):
+            with (self.subTest(failure=failure),
+                  patch.object(quota, "_antigravity_cli", return_value="agy"),
+                  patch.object(quota.subprocess, "run", side_effect=[failure, success]) as run,
+                  patch.object(quota.time, "sleep") as sleep):
+                self.assertEqual(quota.collect_antigravity_quota(), quota_windows(week_pct=61))
+                self.assertEqual(run.call_count, 2)
+                sleep.assert_called_once()
 
     def test_background_refresh_keeps_last_result_after_failure(self):
         last = {"h5_pct": None, "week_pct": 61}
-        with (patch.object(quota, "collect_antigravity_quota", side_effect=(last, None)) as fetch,
+        with (patch.object(quota, "collect_antigravity_quota", side_effect=(last, quota_windows(h5_pct=0), None)) as fetch,
               patch("collectors.remote.threading.Thread") as worker,
               patch("collectors.remote.time.monotonic", return_value=10) as now):
             cache = quota.quota_cache()["antigravity"]
@@ -134,15 +204,19 @@ class AntigravityQuotaTests(unittest.TestCase):
             fetch.assert_not_called()
             worker.call_args.kwargs["target"]()
             self.assertEqual(cache.read()["week_pct"], 61)
-            now.return_value = 69
+            now.return_value = 29
             cache.read()
             self.assertEqual(worker.call_count, 1)
-            now.return_value = 70
+            now.return_value = 30
             self.assertEqual(cache.read()["week_pct"], 61)
             self.assertEqual(worker.call_count, 2)
             worker.call_args.kwargs["target"]()
             self.assertEqual(cache.read()["week_pct"], 61)
-            self.assertTrue(cache.read()["stale"])
+            self.assertEqual(cache.read()["h5_pct"], 0)
+            now.return_value = 50
+            cache.read()
+            worker.call_args.kwargs["target"]()
+            self.assertEqual(cache.read(), {**quota_windows(h5_pct=0, week_pct=61), "stale": True})
 
 
 class UsageQuotaTests(unittest.TestCase):

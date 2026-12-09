@@ -15,6 +15,8 @@
     --text: #e6ebf0;
     --muted: #98a2ad;
     --scale: 1.5;
+    --halftone-dot: repeating-conic-gradient(from 270deg at 1px 1px, #000 0deg 90deg, transparent 90deg 360deg);
+    --halftone: var(--halftone-dot) 0 0 / 4px 2px, var(--halftone-dot) 2px 1px / 4px 2px #fff;
   }
   * { box-sizing: border-box; user-select: none; -webkit-user-drag: none; }
   body {
@@ -170,6 +172,7 @@
     height: 250px;
     overflow: hidden;
     position: relative;
+    z-index: 1;
     flex-shrink: 0;
   }
   .pages-track {
@@ -236,71 +239,115 @@
   .clickable { cursor: pointer; }
   .clickable:active { filter: invert(1); }
 
-  /* Page 0: Clock + Weather + SHTC3 */
-  .home-top {
-    display: grid;
-    grid-template-columns: 222px 1fr;
-    gap: 8px;
-    flex: 1;
-  }
-  .clock-card {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  }
-  .clock-time {
-    font-size: 62px;
-    line-height: 1;
-    font-weight: 800;
-    letter-spacing: -2px;
-  }
-  .clock-sec {
-    font-size: 16px;
-    font-weight: 700;
-    margin-left: 2px;
-  }
-  .clock-date {
-    font-size: 14px;
-    font-weight: 700;
-    border-top: 2px solid var(--ink);
-    padding-top: 4px;
-  }
-  .env-card {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  }
-  .env-section { display: flex; flex-direction: column; gap: 2px; }
-  .env-label {
-    font-size: 10px;
-    font-weight: 700;
-    background: var(--ink);
-    color: var(--paper);
-    display: inline-block;
-    padding: 0 4px;
-    align-self: flex-start;
-  }
-  .env-val { font-size: 20px; font-weight: 800; line-height: 1.15; }
-  .env-sub { font-size: 11px; font-weight: 700; }
-  .divider { border-top: 2px dashed var(--ink); margin: 2px 0; }
-  .home-ticker {
-    height: 44px;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-  .mini-pill {
+  /* Page 0: Clock, environment and shortcuts */
+  .home-page { gap: 8px; color: #000; background: var(--halftone); }
+  .home-top, .home-shortcuts { display: grid; gap: 8px; }
+  .home-top { grid-template-columns: 236px 136px; height: 168px; }
+  .home-environment { display: grid; grid-template-rows: 96px 66px; gap: 6px; }
+  .home-shortcuts { grid-template-columns: repeat(2, 186px); height: 56px; }
+  .home-card {
+    position: relative;
     min-width: 0;
     overflow: hidden;
-    border: 2px solid var(--ink);
-    padding: 3px 6px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
+    border: 2px solid #000;
+    border-radius: 12px;
+    background: #fff;
+    color: #000;
+    font: inherit;
+    text-align: left;
+    padding: 0;
   }
+  .home-card-title, .home-summary, .home-pair > span {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .home-card-title {
+    position: absolute;
+    top: 6px;
+    inset-inline: 8px;
+    line-height: 16px;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .clock-card { border: 0; background: #000; color: #fff; }
+  .clock-date, .clock-week {
+    position: absolute;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 24px;
+  }
+  .clock-date { left: 14px; top: 10px; }
+  .clock-week {
+    top: 10px;
+    right: 14px;
+    width: 48px;
+    border-radius: 12px;
+    background: #fff;
+    color: #000;
+    text-align: center;
+  }
+  .clock-face {
+    position: absolute;
+    top: 56px;
+    inset-inline: 14px;
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 2px;
+  }
+  .clock-face, .home-temperature {
+    font-family: "Montserrat", "Segoe UI", sans-serif;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .clock-time { font-size: 48px; }
+  .clock-sec { font-size: 20px; }
+  .home-summary {
+    position: absolute;
+    top: 127px;
+    inset-inline: 14px;
+    padding-top: 11px;
+    border-top: 1px solid #fff;
+    font-size: 14px;
+    line-height: 18px;
+    white-space: pre;
+  }
+  .home-pair {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .home-pair > :last-child { text-align: right; }
+  .home-reading, .home-weather-detail { position: absolute; inset-inline: 8px; }
+  .home-reading { top: 27px; line-height: 18px; font-size: 14px; }
+  .home-temperature { flex-shrink: 0; font-size: 20px; }
+  .home-outdoor .home-reading { top: 33px; }
+  .home-outdoor .home-temperature { font-size: 24px; }
+  .home-outdoor .home-reading > :last-child { align-self: flex-start; }
+  .home-weather-cache {
+    position: absolute;
+    right: 8px;
+    top: 50px;
+    font-size: 14px;
+    line-height: 16px;
+  }
+  .home-weather-detail { top: 66px; font-size: 14px; line-height: 16px; }
+  .home-shortcut { border-radius: 10px; cursor: pointer; }
+  .home-shortcut:active { background: #000; color: #fff; }
+  .home-shortcut:focus-visible { outline: 1px dashed currentColor; outline-offset: -4px; }
+  .home-shortcut .home-card-title { top: 2px; }
+  .home-shortcut-rows {
+    position: absolute;
+    inset-inline: 8px;
+    top: 18px;
+    font-size: 13px;
+    line-height: 16px;
+  }
+  .home-shortcut-rows .home-pair > :last-child { font-weight: 700; }
 
   /* Page 1: AI Dialog Status */
   .ai-card {
@@ -331,7 +378,7 @@
   .ai-meta { font-size: 11px; display: flex; justify-content: space-between; }
 
   /* Page 2: AI Usage */
-  .usage-page { gap: 7px; color: #000; }
+  .usage-page { gap: 8px; color: #000; }
   .usage-tabs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -351,12 +398,14 @@
   }
   .usage-tabs button { font-size: 14px; }
   .usage-tabs button[aria-pressed="true"] { background: #000; color: #fff; }
-  .quota-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; flex: 1; }
+  .quota-view { display: grid; grid-template-rows: 168px 28px; gap: 6px; }
+  .quota-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .usage-view[hidden] { display: none; }
   .quota-card {
     display: grid;
-    grid-template-rows: 26px 1fr 1fr;
+    grid-template-rows: 26px repeat(2, minmax(0, 1fr));
     border: 1px solid #000;
+    background: #fff;
   }
   .quota-heading {
     margin: 0;
@@ -366,13 +415,23 @@
     line-height: 26px;
     text-align: center;
   }
-  .quota-window { display: grid; grid-template-rows: 16px 1fr 13px; padding: 5px 8px 8px; }
+  .quota-window { display: grid; grid-template-rows: 16px 1fr 13px; padding: 4px 8px 5px; }
   .quota-window + .quota-window { border-top: 1px solid #000; }
   .quota-window-label { font-size: 12px; font-weight: 700; line-height: 16px; }
   .quota-value { align-self: center; text-align: center; font-size: 26px; font-weight: 800; line-height: 30px; }
   .quota-segments { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
-  .quota-segments span { height: 13px; border: 1px solid #000; }
+  .quota-segments span { height: 13px; border: 1px solid #000; background: var(--halftone); }
   .quota-segments .filled { background: #000; }
+  .quota-today {
+    padding: 0 10px;
+    border: 1px solid #000;
+    border-radius: 8px;
+    background: #fff;
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  #quotaTodayValue { white-space: pre; }
   .token-view { display: grid; grid-template-rows: 88px minmax(0, 1fr); gap: 7px; flex: 1; }
   .token-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .token-total {
@@ -672,47 +731,56 @@
         <div class="pages-track" id="track">
 
           <!-- PAGE 0: HOME (Clock + Weather + SHTC3) -->
-          <div class="page">
+          <div class="page home-page">
             <div class="home-top">
-              <div class="box clock-card">
-                <div class="row">
-                  <span class="bold" style="font-size:11px;">WORK DESK HUD</span>
-                  <span class="bold mono" style="font-size:11px;" id="ntpTag">NTP</span>
-                </div>
-                <div class="mono" style="display:flex;align-items:baseline;">
+              <div class="home-card clock-card">
+                <span class="clock-date mono" id="clockDate">2026-12-09</span>
+                <span class="clock-week" id="clockWeek">周三</span>
+                <div class="clock-face">
                   <span class="clock-time" id="clockHM">16:28</span>
-                  <span class="clock-sec" id="clockS">42</span>
+                  <span class="clock-sec" id="clockS">:42</span>
                 </div>
-                <div class="clock-date row">
-                  <span id="clockDate">2026-12-08</span>
-                  <span id="clockWeek">周二</span>
-                </div>
+                <div class="home-summary mono" id="homeSystem">CPU 28%  MEM 60%</div>
               </div>
 
-              <div class="box env-card">
-                <div class="env-section clickable" id="btnWeatherRefresh" title="点按模拟刷新天气">
-                  <span class="env-label">室外 · 深圳</span>
-                  <div class="env-val mono" id="outTemp">22°C 晴</div>
-                  <div class="env-sub mono" id="outSub">18~25° · 湿度 52%</div>
-                </div>
-                <div class="divider"></div>
-                <div class="env-section">
-                  <span class="env-label">室内 · SHTC3</span>
-                  <div class="env-val mono">24.6°C</div>
-                  <div class="env-sub mono">湿度 48% · 舒适</div>
-                </div>
+              <div class="home-environment">
+                <section class="home-card home-outdoor" aria-labelledby="outCity">
+                  <span class="home-card-title" id="outCity">室外 · 深圳</span>
+                  <div class="home-reading home-pair">
+                    <span class="home-temperature" id="outTemp">21.2°</span>
+                    <span id="outCondition">晴</span>
+                  </div>
+                  <span class="home-weather-cache" id="outCache"></span>
+                  <div class="home-weather-detail home-pair mono">
+                    <span id="outRange">18~26°</span>
+                    <span id="outHumidity">湿80%</span>
+                  </div>
+                </section>
+                <section class="home-card" aria-labelledby="indoorTitle">
+                  <span class="home-card-title" id="indoorTitle">室内 · SHTC3</span>
+                  <div class="home-reading home-pair mono">
+                    <span class="home-temperature" id="inTemp">25.5°</span>
+                    <span class="home-temperature" id="inHumidity">68%</span>
+                  </div>
+                </section>
               </div>
             </div>
 
-            <div class="home-ticker">
-              <div class="mini-pill clickable" id="jumpAi">
-                <div class="row"><span>AI 状态</span><span id="homeAiState">运行中</span></div>
-                <div style="font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="homeAiDesc">Codex: RLCD-4.2B 固件编译</div>
-              </div>
-              <div class="mini-pill clickable" id="jumpMarket">
-                <div class="row"><span>自选头条</span></div>
-                <div class="row mono" style="font-size:10px;"><span>NQ +0.82%</span><span>ES +0.41%</span></div>
-              </div>
+            <div class="home-shortcuts">
+              <button type="button" class="home-card home-shortcut" id="jumpAi" aria-labelledby="jumpAiTitle">
+                <span class="home-card-title" id="jumpAiTitle">AI 助手 ▸</span>
+                <span class="home-shortcut-rows">
+                  <span class="home-pair"><span>Codex</span><span id="homeCodexState">运行中</span></span>
+                  <span class="home-pair"><span>Antigravity</span><span id="homeAgState">待确认</span></span>
+                </span>
+              </button>
+              <button type="button" class="home-card home-shortcut" id="jumpMarket" aria-labelledby="jumpMarketTitle">
+                <span class="home-card-title" id="jumpMarketTitle">实时行情 ▸</span>
+                <span class="home-shortcut-rows mono">
+                  <span class="home-pair"><span id="homeSymbol1">NQ</span><span id="homeChange1">+0.82%</span></span>
+                  <span class="home-pair"><span id="homeSymbol2">ES</span><span id="homeChange2">+0.41%</span></span>
+                </span>
+              </button>
             </div>
           </div>
 
@@ -754,13 +822,16 @@
               <button type="button" data-usage-view="quotaView" aria-controls="quotaView" aria-pressed="true">剩余额度</button>
               <button type="button" data-usage-view="tokenView" aria-controls="tokenView" aria-pressed="false">Token统计</button>
             </div>
-            <div class="usage-view quota-grid" id="quotaView">
-              <article class="quota-card" data-provider="codex">
-                <h2 class="quota-heading">CODEX</h2>
-              </article>
-              <article class="quota-card" data-provider="antigravity">
-                <h2 class="quota-heading">ANTIGRAVITY</h2>
-              </article>
+            <div class="usage-view quota-view" id="quotaView">
+              <div class="quota-grid">
+                <article class="quota-card" data-provider="codex">
+                  <h2 class="quota-heading">CODEX</h2>
+                </article>
+                <article class="quota-card" data-provider="antigravity">
+                  <h2 class="quota-heading">ANTIGRAVITY</h2>
+                </article>
+              </div>
+              <div class="row quota-today"><span>今日用量</span><span class="mono" id="quotaTodayValue">--</span></div>
             </div>
             <div class="usage-view token-view" id="tokenView" hidden>
               <div class="token-top">
@@ -1175,7 +1246,7 @@ function updateClock() {
   const get = part => now[(bridgeClock ? "getUTC" : "get") + part]();
   const pad = n => String(n).padStart(2, "0");
   document.getElementById("clockHM").textContent = `${pad(get("Hours"))}:${pad(get("Minutes"))}`;
-  document.getElementById("clockS").textContent = pad(get("Seconds"));
+  document.getElementById("clockS").textContent = ":" + pad(get("Seconds"));
   document.getElementById("mktTime").textContent = `${pad(get("Hours"))}:${pad(get("Minutes"))}`;
   const days = ["周日","周一","周二","周三","周四","周五","周六"];
   document.getElementById("clockDate").textContent = `${get("FullYear")}-${pad(get("Month")+1)}-${pad(get("Date"))}`;
@@ -1224,6 +1295,11 @@ function renderQuota(quota) {
 
 function renderUsage() {
   const {tokens, cost_usd, codex_pct, antigravity_pct} = usage[usageMode];
+  const {tokens: dailyTokens, cost_usd: dailyCost} = usage.today;
+  const hasDailySource = [usage.source?.codex?.daily, usage.source?.antigravity?.daily]
+    .some(source => source && source !== "missing");
+  put("quotaTodayValue", dailyTokens > 0 || dailyCost > 0 || hasDailySource
+    ? `${formatTokens.format(dailyTokens)} tokens  $${dailyCost.toFixed(2)}` : "--");
   const today = usageMode === "today";
   put("tokenPeriod", today ? "今日" : "本月");
   put("tokenNextPeriod", today ? "切换本月" : "切换今日");
@@ -1440,11 +1516,12 @@ document.querySelectorAll("[data-scale]").forEach(btn => {
 });
 
 const AI_PRESETS = {
-  running: { pill: "● CODEX 运行中", alert: true, cTag: "RUNNING", cTitle: "正在构建 LVGL 9.5 桌面提示台 UI 与 PC 模拟器", cMeta: "耗时 01m 24s · 3 files", hState: "运行中", hDesc: "Codex: RLCD-4.2B 固件编译", hi: true },
-  waiting: { pill: "▲ 等待你确认", alert: true, cTag: "WAIT INPUT", cTitle: "Codex 已停在方案确认步骤，等待你的回复", cMeta: "等待 00m 48s", hState: "待确认!", hDesc: "Codex 需要你确认参数", hi: true },
-  done:    { pill: "✓ 任务已完成", alert: false, cTag: "DONE", cTitle: "idf.py build 编译通过（Flash 占用 34%）", cMeta: "刚完成 · 可一键烧录", hState: "已完成", hDesc: "固件构建成功，可烧录", hi: false },
-  idle:    { pill: "○ AI 空闲", alert: false, cTag: "IDLE", cTitle: "当前无进行中的 Codex 派单任务", cMeta: "上次任务 18m 前", hState: "空闲", hDesc: "待命中 · 随时可派单", hi: false }
+  running: { pill: "● CODEX 运行中", alert: true, cTag: "RUNNING", cTitle: "正在构建 LVGL 9.5 桌面提示台 UI 与 PC 模拟器", cMeta: "耗时 01m 24s · 3 files", hi: true },
+  waiting: { pill: "▲ 等待你确认", alert: true, cTag: "WAIT_INPUT", cTitle: "Codex 已停在方案确认步骤，等待你的回复", cMeta: "等待 00m 48s", hi: true },
+  done:    { pill: "✓ 任务已完成", alert: false, cTag: "DONE", cTitle: "idf.py build 编译通过（Flash 占用 34%）", cMeta: "刚完成 · 可一键烧录", hi: false },
+  idle:    { pill: "○ AI 空闲", alert: false, cTag: "IDLE", cTitle: "当前无进行中的 Codex 派单任务", cMeta: "上次任务 18m 前", hi: false }
 };
+const HOME_AI_STATES = {RUNNING: "运行中", WAIT_INPUT: "待确认", DONE: "已完成", IDLE: "空闲"};
 document.querySelectorAll("[data-ai]").forEach(btn => {
   btn.addEventListener("click", () => {
     document.querySelectorAll("[data-ai]").forEach(b => b.classList.remove("active"));
@@ -1453,11 +1530,10 @@ document.querySelectorAll("[data-ai]").forEach(btn => {
     const pill = document.getElementById("sbAiPill");
     pill.textContent = p.pill;
     pill.classList.toggle("alert", p.alert);
-    document.getElementById("codexTag").textContent = p.cTag;
+    document.getElementById("codexTag").textContent = p.cTag.replace("_", " ");
     document.getElementById("codexTitle").textContent = p.cTitle;
     document.getElementById("codexMeta").textContent = p.cMeta;
-    document.getElementById("homeAiState").textContent = p.hState;
-    document.getElementById("homeAiDesc").textContent = p.hDesc;
+    put("homeCodexState", HOME_AI_STATES[p.cTag]);
     document.getElementById("cardCodex").classList.toggle("highlight", p.hi);
   });
 });
@@ -1475,7 +1551,7 @@ function setDemoWifi(online) {
   });
   renderWifiStatus(online);
   if (!liveBridge) {
-    put("ntpTag", online ? "NTP" : "RTC");
+    renderHomeSystem(online ? demoPc : null, online);
     put("pcSyncLine", online
       ? "PC Bridge: 192.168.1.28:8765 · 1s 轮询"
       : "PC 离线：已保留本地 RTC 时钟与 SHTC3 温湿度");
@@ -1495,13 +1571,9 @@ document.querySelectorAll("[data-light]").forEach(btn => {
 });
 
 const demoRows = [...mktTable.children];
-const demoIds = ["outTemp","outSub","agTag","agTitle","agMeta"];
+const demoIds = ["outCity","outTemp","outCondition","outCache","outRange","outHumidity","inTemp","inHumidity",
+  "homeAgState","agTag","agTitle","agMeta"];
 const demoValues = demoIds.map(id => el(id).textContent);
-const room = document.querySelectorAll(".env-section")[1];
-const roomLabels = [...room.querySelectorAll(".env-val,.env-sub")];
-const roomDemo = roomLabels.map(node => node.textContent);
-const cityLabel = el("btnWeatherRefresh").querySelector(".env-label");
-const demoCity = cityLabel.textContent;
 const demoBattery = 86;
 const bridgeBadge = el("pcSyncLine").nextElementSibling;
 const hosted = /^https?:$/.test(location.protocol);
@@ -1632,6 +1704,23 @@ function renderBattery(percentage) {
 const demoPc = {cpu_pct: 27.5, mem_pct: 60, mem_used_gb: 19.2, mem_total_gb: 32,
   disk_pct: 72.4, disk_free_gb: 138, uptime_min: 515};
 
+function renderHomeSystem(pc, bridgeOnline) {
+  const cpu = pc?.cpu_pct;
+  const mem = pc?.mem_pct;
+  const pct = value => Number.isFinite(value) ? Math.round(value) + "%" : "--";
+  put("homeSystem", Number.isFinite(cpu) || Number.isFinite(mem)
+    ? `CPU ${pct(cpu)}  MEM ${pct(mem)}`
+    : bridgeOnline ? "PC 桥接在线" : "PC 桥接离线");
+}
+
+function renderHomeQuotes(quotes) {
+  for (let i = 0; i < 2; i++) {
+    const q = quotes[i];
+    put("homeSymbol" + (i + 1), q?.sym ?? (i === 0 ? "等待桥接数据" : ""));
+    put("homeChange" + (i + 1), q ? q.chg + (q.stale ? " *" : "") : "");
+  }
+}
+
 function renderPc(pc = {}) {
   const metric = (id, pct, detail = "") => {
     put(id, pct == null ? "--" : pct.toFixed(1) + "%" + detail);
@@ -1686,11 +1775,10 @@ renderPc(demoPc);
 
 function restoreDemo() {
   renderPc(demoPc);
+  renderHomeSystem(demoPc, true);
   bridgeClock = null;
   updateClock();
   demoIds.forEach((id, i) => put(id, demoValues[i]));
-  roomLabels.forEach((node, i) => { node.textContent = roomDemo[i]; });
-  cityLabel.textContent = demoCity;
   renderBattery(demoBattery);
   for (const key of ["ai", "wifi"]) {
     document.querySelector(`[data-${key}].active`).dispatchEvent(new Event("click"));
@@ -1700,7 +1788,7 @@ function restoreDemo() {
   renderUsage();
   renderQuota(demoQuota);
   mktTable.replaceChildren(...demoRows);
-  homeQuoteNodes.forEach((node,i) => { node.textContent = homeQuoteDemo[i]; });
+  renderHomeQuotes(demoQuotes);
   const selected = demoQuotes.find(quote => quote.sym === detailSymbol);
   if (selected) openMarketDetail(selected);
 }
@@ -1708,15 +1796,23 @@ function restoreDemo() {
 function renderLive(s, reconnecting) {
   const {clock, weather, indoor, device, ai_status, ai_usage, market, pc} = s;
   renderPc(pc);
+  renderHomeSystem(pc, true);
   const localTime = Date.parse(`${clock.date}T${clock.time}Z`);
   bridgeClock = {time:localTime, received:performance.now()};
   updateClock();
-  cityLabel.textContent = "室外 · " + (weather.city_zh || weather.city);
-  put("outTemp", weather.temp_c == null ? "--°C" : `${weather.temp_c}°C ${weather.condition}`);
-  put("outSub", weather.low_c == null ? "天气暂无数据" :
-    `${weather.low_c}~${weather.high_c}° · 湿度 ${weather.humidity_pct}%${weather.stale ? " · 缓存" : ""}`);
-  roomLabels[0].textContent = indoor.temp_c == null ? "--°C" : `${indoor.temp_c}°C`;
-  roomLabels[1].textContent = indoor.humidity_pct == null ? "SHTC3 未连接" : `湿度 ${indoor.humidity_pct}%`;
+  const weatherLabels = {Clear: "晴", Cloudy: "多云", Fog: "雾", Snow: "雪", Storm: "雷雨", Rain: "雨"};
+  const temperature = value => Number.isFinite(value) ? value.toFixed(1) + "°" : "--°";
+  const rangeEnd = value => Number.isFinite(value) ? Math.round(value) : "--";
+  const humidity = value => Number.isFinite(value) ? Math.round(value) + "%" : "--%";
+  const city = weather.city_zh || weather.city;
+  put("outCity", city ? "室外 · " + city : "室外");
+  put("outTemp", temperature(weather.temp_c));
+  put("outCondition", weather.temp_c == null ? "无数据" : (weatherLabels[weather.condition] ?? weather.condition ?? "--"));
+  put("outCache", weather.temp_c != null && weather.stale ? "缓存" : "");
+  put("outRange", `${rangeEnd(weather.low_c)}~${rangeEnd(weather.high_c)}°`);
+  put("outHumidity", "湿" + humidity(weather.humidity_pct));
+  put("inTemp", temperature(indoor.temp_c));
+  put("inHumidity", humidity(indoor.humidity_pct));
   renderBattery(device.battery_pct);
 
   const active = a => ["RUNNING","WAIT_INPUT"].includes(a.state);
@@ -1731,8 +1827,8 @@ function renderLive(s, reconnecting) {
   const lead = useAg ? ai_status.antigravity : ai_status.codex;
   put("sbAiPill", `${useAg ? "AG" : "CODEX"} ${lead.state.replace("_"," ")}`);
   el("sbAiPill").classList.toggle("alert",active(lead));
-  put("homeAiState",lead.state.replace("_"," "));
-  put("homeAiDesc",lead.title || "暂无任务");
+  put("homeCodexState", HOME_AI_STATES[ai_status.codex.state] ?? HOME_AI_STATES.IDLE);
+  put("homeAgState", HOME_AI_STATES[ai_status.antigravity.state] ?? HOME_AI_STATES.IDLE);
 
   usage = ai_usage;
   renderUsage();
@@ -1747,10 +1843,7 @@ function renderLive(s, reconnecting) {
   }));
   const available = quotes.filter(q => q.chg !== "--");
   const headlines = [...available.filter(q => !q.stale), ...available.filter(q => q.stale)];
-  homeQuoteNodes.forEach((node, i) => {
-    const q = headlines[i];
-    node.textContent = q ? `${q.sym} ${q.chg}${q.stale ? " *" : ""}` : "--";
-  });
+  renderHomeQuotes(headlines);
   renderMarketRows(quotes);
   if (detailSymbol) {
     const selected = quotes.find(q => q.sym === detailSymbol);
@@ -1761,9 +1854,11 @@ function renderLive(s, reconnecting) {
 }
 
 function connection(online) {
-  if (!online) renderPc();
+  if (!online) {
+    renderPc();
+    renderHomeSystem(null, false);
+  }
   renderWifiStatus(online);
-  put("ntpTag",online ? "PC" : "LOCAL");
   put("pcSyncLine",online ? `PC Bridge: ${location.host} · 1s 轮询` : "PC Bridge · 离线演示，等待重连");
   bridgeBadge.textContent = online ? "OK" : "OFFLINE";
 }
@@ -1798,8 +1893,6 @@ async function pollBridge(version) {
   }
 }
 
-const homeQuoteNodes = [...document.querySelectorAll("#jumpMarket .mono span")];
-const homeQuoteDemo = homeQuoteNodes.map(node => node.textContent);
 function setBridgeMode(live) {
   generation++;
   liveBridge = live;
