@@ -4,19 +4,24 @@
 #include <stdio.h>
 #include <string.h>
 
+LV_FONT_DECLARE(desk_hud_font_cn_14);
+#ifndef DESK_HUD_FONT_CN
+#define DESK_HUD_FONT_CN (&desk_hud_font_cn_14)
+#endif
+
 #ifndef DESK_HUD_FONT_CLOCK
 #if LV_FONT_MONTSERRAT_48
 #define DESK_HUD_FONT_CLOCK (&lv_font_montserrat_48)
 #else
-#define DESK_HUD_FONT_CLOCK LV_FONT_DEFAULT
+#define DESK_HUD_FONT_CLOCK DESK_HUD_FONT_CN
 #endif
 #endif
 
 #define PAGE_COUNT 6
 
-static const char *const pages[] = {"HOME", "AI LIVE", "USAGE", "MARKET", "PC", "EXT IO"};
-static const char *const tabs[] = {"1 HM", "2 AI", "3 US", "4 MK", "5 PC", "6 IO"};
-static const char *const weekdays[] = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"};
+static const char *const pages[] = {"首页", "AI状态", "用量", "行情", "电脑", "拓展IO"};
+static const char *const tabs[] = {"1 首页", "2 AI", "3 用量", "4 行情", "5 电脑", "6 IO"};
+static const char *const weekdays[] = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
 
 static struct {
     lv_obj_t *root, *view, *tiles[PAGE_COUNT], *nav[PAGE_COUNT], *page_tag, *pill, *wifi, *battery;
@@ -82,10 +87,10 @@ static void hide(lv_obj_t *obj, bool hidden)
 static const char *state_name(desk_hud_ai_state_t state)
 {
     switch (state) {
-        case DESK_HUD_RUNNING: return "RUNNING";
-        case DESK_HUD_WAIT_INPUT: return "WAIT INPUT";
-        case DESK_HUD_DONE: return "DONE";
-        default: return "IDLE";
+        case DESK_HUD_RUNNING: return "运行中";
+        case DESK_HUD_WAIT_INPUT: return "待确认";
+        case DESK_HUD_DONE: return "已完成";
+        default: return "空闲";
     }
 }
 
@@ -125,15 +130,15 @@ static void render_home(void)
     const char *city = d->weather.city;
 #endif
     if (d->weather.valid) {
-        lv_label_set_text_fmt(ui.outdoor, "OUTDOOR %s\n%.1f C  %s\n%.0f to %.0f C\nRH %.0f%%%s",
+        lv_label_set_text_fmt(ui.outdoor, "室外 · %s\n%.1f°C  %s\n%.0f~%.0f°C\n湿度 %.0f%%%s",
                               city, d->weather.temp_c, d->weather.condition,
                               d->weather.low_c, d->weather.high_c, d->weather.humidity_pct,
-                              d->weather.stale ? " CACHE" : "");
-    } else lv_label_set_text_fmt(ui.outdoor, "OUTDOOR %s\n-- C\nRH --%%", city);
+                              d->weather.stale ? " 缓存" : "");
+    } else lv_label_set_text_fmt(ui.outdoor, "室外 · %s\n--°C\n湿度 --%%", city);
     if (d->indoor.valid) {
-        lv_label_set_text_fmt(ui.indoor, "INDOOR SHTC3\n%.1f C\nRH %.0f%%",
+        lv_label_set_text_fmt(ui.indoor, "室内 · SHTC3\n%.1f°C\n湿度 %.0f%%",
                               d->indoor.temp_c, d->indoor.humidity_pct);
-    } else lv_label_set_text(ui.indoor, "INDOOR SHTC3\n-- C\nRH --%");
+    } else lv_label_set_text(ui.indoor, "室内 · SHTC3\n--°C\n湿度 --%");
     char ticker[80] = "";
     size_t used = 0;
     unsigned shown = 0;
@@ -146,7 +151,7 @@ static void render_home(void)
             shown++;
         }
     }
-    lv_label_set_text(ui.home_market, shown ? ticker : "WATCHLIST >\nQuotes unavailable");
+    lv_label_set_text(ui.home_market, shown ? ticker : "实时行情 ▸\n等待桥接数据");
 }
 
 static void render_ai(void)
@@ -166,23 +171,23 @@ static void render_ai(void)
         lv_obj_set_style_text_color(ui.titles[i], text_color, 0);
         lv_obj_set_style_text_color(ui.updates[i], text_color, 0);
         lv_label_set_text(ui.ai_states[i], state_name(agent->state));
-        title_text(ui.titles[i], agent->title[0] ? agent->title : "No task reported");
+        title_text(ui.titles[i], agent->title[0] ? agent->title : "暂无进行中的任务");
         uint64_t age = d->clock.unix_time > agent->updated_at ? d->clock.unix_time - agent->updated_at : 0;
         if (agent->updated_at) {
-            lv_label_set_text_fmt(ui.updates[i], "Updated %" PRIu64 "s ago  %s", age, agent->source);
+            lv_label_set_text_fmt(ui.updates[i], "%" PRIu64 "秒前更新  %s", age, agent->source);
         } else lv_label_set_text(ui.updates[i], "--");
     }
     lv_label_set_text_fmt(ui.pill, "%s %s", names[lead], state_name(agents[lead]->state));
     invert(ui.pill, active(agents[lead]->state));
-    lv_label_set_text_fmt(ui.home_ai, "AI STATUS >\n%s %s", names[lead], state_name(agents[lead]->state));
-    lv_label_set_text(ui.bridge, d->bridge_online ? "PC Bridge ONLINE" : "PC Bridge OFFLINE");
+    lv_label_set_text_fmt(ui.home_ai, "AI 状态 ▸\n%s %s", names[lead], state_name(agents[lead]->state));
+    lv_label_set_text(ui.bridge, d->bridge_online ? "PC 桥接：在线" : "PC 桥接：离线");
 }
 
 static void render_usage(void)
 {
     const desk_hud_usage_t *usage = &ui.data.ai_usage;
     const desk_hud_usage_total_t *total = ui.month ? &usage->month : &usage->today;
-    lv_label_set_text(ui.period, ui.month ? "MONTH / tap for TODAY" : "TODAY / tap for MONTH");
+    lv_label_set_text(ui.period, ui.month ? "本月 · 点按切今日" : "今日 · 点按切本月");
     if (total->tokens >= 1000000) {
         lv_label_set_text_fmt(ui.tokens, "%.2fM tok", (double)total->tokens / 1000000);
     } else lv_label_set_text_fmt(ui.tokens, "%" PRIu64 " tok", total->tokens);
@@ -222,7 +227,7 @@ static void render_detail(void)
     unsigned count = quote->point_count;
     if (count < 2 || count > DESK_HUD_POINTS_MAX) {
         hide(ui.line, true);
-        lv_label_set_text(ui.detail_range, "Intraday data unavailable");
+        lv_label_set_text(ui.detail_range, "分时数据暂不可用");
         return;
     }
     float low = quote->points[0], high = low;
@@ -236,7 +241,7 @@ static void render_detail(void)
     }
     lv_line_set_points(ui.line, ui.points, count);
     hide(ui.line, false);
-    lv_label_set_text_fmt(ui.detail_range, "Range %.2f - %.2f", low, high);
+    lv_label_set_text_fmt(ui.detail_range, "区间 %.2f - %.2f", low, high);
 }
 
 static void render_market(void)
@@ -273,12 +278,12 @@ static void render_pc(void)
     if (valid[0]) lv_label_set_text_fmt(ui.pc_value[0], "%.1f%%", pc->cpu_pct);
     if (valid[1]) lv_label_set_text_fmt(ui.pc_value[1], "%.1f%%   %.1f/%.1f GB",
                                        pc->mem_pct, pc->mem_used_gb, pc->mem_total_gb);
-    if (valid[2]) lv_label_set_text_fmt(ui.pc_value[2], "%.1f%%   %.1f GB free",
+    if (valid[2]) lv_label_set_text_fmt(ui.pc_value[2], "%.1f%%   剩余 %.1f GB",
                                        pc->disk_pct, pc->disk_free_gb);
     if (pc->uptime_valid) {
-        lv_label_set_text_fmt(ui.uptime, "UPTIME   %" PRIu64 "h %02" PRIu64 "m",
+        lv_label_set_text_fmt(ui.uptime, "运行时间   %" PRIu64 "时 %02" PRIu64 "分",
                               pc->uptime_min / 60, pc->uptime_min % 60);
-    } else lv_label_set_text(ui.uptime, "UPTIME   --");
+    } else lv_label_set_text(ui.uptime, "运行时间   --");
 }
 
 static void render_io_row(unsigned row)
@@ -362,7 +367,7 @@ static void close_quote(lv_event_t *event)
 static void build_home(lv_obj_t *tile)
 {
     lv_obj_t *clock = box(tile, 10, 8, 222, 186, 2);
-    label(clock, 8, 8, 196, "WORK DESK HUD");
+    label(clock, 8, 8, 196, "工作桌面提示台");
     ui.clock = label(clock, 8, 64, 202, "");
     lv_obj_set_style_text_font(ui.clock, DESK_HUD_FONT_CLOCK, 0);
     ui.seconds = label(clock, 181, 111, 28, "");
@@ -415,7 +420,7 @@ static void build_usage(lv_obj_t *tile)
         invert(ui.fills[i], true);
     }
     lv_obj_t *chart = box(tile, 10, 97, 380, 147, 2);
-    label(chart, 9, 7, 360, "LAST 7 DAYS / ccusage");
+    label(chart, 9, 7, 360, "近 7 天用量 · ccusage");
     box(chart, 9, 103, 360, 1, 1);
     for (unsigned i = 0; i < 7; i++) {
         ui.bars[i] = box(chart, 12 + 51 * i, 103, 44, 0, 0);
@@ -427,7 +432,7 @@ static void build_usage(lv_obj_t *tile)
 
 static void build_market(lv_obj_t *tile)
 {
-    label(tile, 10, 0, 380, "WATCHLIST   * STALE   TAP FOR INTRADAY");
+    label(tile, 10, 0, 380, "实时期货   * 缓存   点按看分时");
     for (unsigned i = 0; i < DESK_HUD_MARKET_MAX; i++) {
         lv_obj_t *row = ui.rows[i] = box(tile, 10, 18 + i * 29, 380, 27, 2);
         ui.symbols[i] = label(row, 8, 4, 133, "");
@@ -450,7 +455,8 @@ static void build_market(lv_obj_t *tile)
     ui.detail_range = label(ui.overlay, 10, 220, 266, "");
     lv_obj_t *close = box(ui.overlay, 286, 210, 104, 32, 1);
     invert(close, true);
-    lv_obj_t *caption = label(close, 9, 7, 88, "CLOSE");
+    lv_obj_t *caption = label(close, 9, 7, 88, "关闭");
+    lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(caption, lv_color_white(), 0);
     click(close, close_quote, 0);
     hide(ui.overlay, true);
@@ -458,7 +464,7 @@ static void build_market(lv_obj_t *tile)
 
 static void build_pc(lv_obj_t *tile)
 {
-    const char *names[] = {"CPU", "MEMORY", "C: DRIVE"};
+    const char *names[] = {"CPU 占用", "内存占用", "C 盘空间"};
     for (unsigned i = 0; i < 3; i++) {
         lv_obj_t *row = box(tile, 10, 8 + 60 * i, 380, 54, 2);
         label(row, 9, 5, 105, names[i]);
@@ -473,7 +479,7 @@ static void build_pc(lv_obj_t *tile)
 
 static void build_io(lv_obj_t *tile)
 {
-    const char *modes[] = {"LOW", "HIGH", "ADC", "PWM"};
+    const char *modes[] = {"低", "高", "ADC", "PWM"};
     for (unsigned row = 0; row < DESK_HUD_EXT_IO_COUNT; row++) {
         lv_obj_t *card = box(tile, 10, 8 + 60 * row, 380, 54, 2);
         lv_obj_t *name = label(card, 7, 18, 46, "");
@@ -481,13 +487,7 @@ static void build_io(lv_obj_t *tile)
         for (unsigned mode = 0; mode < 4; mode++) {
             bool disabled = desk_hud_ext_pins[row] == 17 && mode == DESK_HUD_IO_ADC;
             lv_obj_t *button = box(card, 54 + 61 * mode, 8, 57, 38, 1);
-            lv_obj_t *caption = label(button, 1, disabled ? 12 : 9, 55, disabled ? "NO ADC" : modes[mode]);
-#if LV_FONT_MONTSERRAT_16
-            if (!disabled) lv_obj_set_style_text_font(caption, &lv_font_montserrat_16, 0);
-#endif
-#if LV_FONT_MONTSERRAT_12
-            if (disabled) lv_obj_set_style_text_font(caption, &lv_font_montserrat_12, 0);
-#endif
+            lv_obj_t *caption = label(button, 1, 10, 55, disabled ? "无AD" : modes[mode]);
             lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
             ui.io_buttons[row][mode] = button;
             if (!disabled) click(button, select_io, row * 4 + mode);
@@ -509,16 +509,13 @@ void desk_hud_ui_init(lv_obj_t *parent)
     if (ui.root) lv_obj_delete(ui.root);
     ui.root = box(parent, 0, 0, 400, 300, 0);
     lv_obj_add_event_cb(ui.root, root_deleted, LV_EVENT_DELETE, NULL);
-    lv_obj_set_style_text_font(ui.root, LV_FONT_DEFAULT, 0);
+    lv_obj_set_style_text_font(ui.root, DESK_HUD_FONT_CN, 0);
     lv_obj_t *tag_box = box(ui.root, 6, 3, 74, 20, 0);
     invert(tag_box, true);
-    ui.page_tag = label(tag_box, 2, 1, 70, "");
+    ui.page_tag = label(tag_box, 2, 2, 70, "");
     lv_obj_set_style_text_align(ui.page_tag, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(ui.page_tag, lv_color_white(), 0);
-#if LV_FONT_MONTSERRAT_16
-    lv_obj_set_style_text_font(ui.page_tag, &lv_font_montserrat_16, 0);
-#endif
-    ui.pill = label(ui.root, 84, 3, 160, "");
+    ui.pill = label(ui.root, 84, 3, 156, "");
     lv_obj_set_height(ui.pill, 20);
     lv_label_set_long_mode(ui.pill, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_pad_hor(ui.pill, 4, 0);
@@ -527,11 +524,11 @@ void desk_hud_ui_init(lv_obj_t *parent)
     lv_obj_set_style_border_color(ui.pill, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(ui.pill, LV_OPA_COVER, 0);
     click(ui.pill, jump, 1);
-    ui.wifi = label(ui.root, 248, 5, 76, "");
+    ui.wifi = label(ui.root, 244, 5, 76, "");
     lv_obj_set_height(ui.wifi, 18);
     lv_label_set_long_mode(ui.wifi, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(ui.wifi, LV_TEXT_ALIGN_RIGHT, 0);
-    ui.battery = label(ui.root, 326, 5, 68, "");
+    ui.battery = label(ui.root, 322, 5, 72, "");
     lv_obj_set_height(ui.battery, 18);
     lv_label_set_long_mode(ui.battery, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(ui.battery, LV_TEXT_ALIGN_RIGHT, 0);
@@ -566,12 +563,9 @@ void desk_hud_ui_init(lv_obj_t *parent)
     for (unsigned i = 0; i < PAGE_COUNT; i++) {
         ui.nav[i] = label(ui.root, 2 + 66 * i, 280, 64, tabs[i]);
         lv_obj_set_height(ui.nav[i], 19);
-        lv_obj_set_style_pad_top(ui.nav[i], 1, 0);
+        lv_obj_set_style_pad_top(ui.nav[i], 2, 0);
         lv_obj_set_style_bg_opa(ui.nav[i], LV_OPA_COVER, 0);
         lv_obj_set_style_text_align(ui.nav[i], LV_TEXT_ALIGN_CENTER, 0);
-#if LV_FONT_MONTSERRAT_16
-        lv_obj_set_style_text_font(ui.nav[i], &lv_font_montserrat_16, 0);
-#endif
         click(ui.nav[i], jump, i);
     }
     lv_obj_add_event_cb(ui.view, tile_changed, LV_EVENT_VALUE_CHANGED, NULL);
@@ -584,10 +578,10 @@ void desk_hud_ui_update(const desk_hud_snapshot_t *data)
     if (!ui.root || !data) return;
     if (data != &ui.data) ui.data = *data;
     lv_label_set_text(ui.wifi, !data->device.wifi_valid ? "WiFi --" :
-                      data->device.wifi_connected ? "WiFi OK" : "WiFi OFF");
+                      data->device.wifi_connected ? "WiFi正常" : "WiFi断开");
     if (data->device.battery_valid) {
-        lv_label_set_text_fmt(ui.battery, "BAT %u%%", (unsigned)data->device.battery_pct);
-    } else lv_label_set_text(ui.battery, "BAT --");
+        lv_label_set_text_fmt(ui.battery, "电量 %u%%", (unsigned)data->device.battery_pct);
+    } else lv_label_set_text(ui.battery, "电量 --");
     render_home();
     render_ai();
     render_usage();
