@@ -27,7 +27,7 @@
 #define AMS_TEXT_CAPACITY sizeof(((desk_hud_music_state_t *)0)->title)
 
 static const char *TAG = "desk_hud_ble";
-static const char device_name[] = "DeskHUD-RLCD";
+static const char device_name[] = "fatjiao DeskHUD";
 
 static const ble_uuid128_t ams_service_uuid = BLE_UUID128_INIT(
     0xdc, 0xf8, 0x55, 0xad, 0x02, 0xc5, 0xf4, 0x8e, 0x3a, 0x43, 0x36, 0x0f, 0x2b, 0x50, 0xd3, 0x89);
