@@ -1,28 +1,87 @@
-# ESP32-S3-Touch-RLCD-4.2B 开发项目
+﻿# Desk HUD · 黑白触摸桌面仪表盘
 
-本仓库是 **Waveshare ESP32-S3-Touch-RLCD-4.2B**（4.2 英寸 400×300 黑白无背光反射式触摸屏开发板）的专用 Codex 开发工作区，用于承接后续 Antigravity → Codex 派单、固件迭代与验收闭环。
+把 Waveshare ESP32-S3-Touch-RLCD-4.2B 放在桌边，一眼看时间、环境、AI 任务和期货行情，也可以控制扩展引脚和 iPhone 音乐。板卡负责显示、触摸和本地外设，电脑上的 Python 桥接服务负责聚合桌面与网络数据。
 
-## 目录结构
+## 硬件与读屏
 
-```text
-esp32-s3-touch-rlcd-4.2b/
-├── AGENTS.md                 # Codex 开发规范与派单交付约定
-├── README.md                 # 项目总览与派单元信息
-├── apps/                     # 独立固件/应用子工程目录
-└── docs/
-    ├── HARDWARE.md           # 官方核验硬件参数、引脚表与本机工具链基线
-    └── reference/
-        └── ESP32-S3-Touch-RLCD-4.2.pdf
+4.2 英寸 ST7305 反射式 LCD 通过 SPI3 显示 400×300 像素的 1-bit 黑白画面，无背光，请在环境光下使用。ESP32-S3 配备 16 MB Flash、8 MB OPI PSRAM、2.4 GHz Wi-Fi 和 BLE 5。CST836U 电容触摸、PCF85063A 实时时钟与 SHTC3 温湿度传感器共享 I²C（SDA GPIO 13、SCL GPIO 14）。触摸使用轮询，无独立 RST 或 INT。完整接口见[硬件基线](docs/HARDWARE.md)。
+
+## 导航与状态
+
+- 左侧 44×300 导航栏从上到下是首页、AI、用量、行情、电脑、IO、音乐。每个定制黑白图标有 44×42 的触控区，当前页显示黑底白图标。
+- 右侧顶部 356×26 状态条显示当前页签。轻点 AI 状态胶囊直达 AI 页，轻点 Wi-Fi 状态打开配网。iOS 风格电池图标旁显示分段校准后的百分比，闪电由 USB 状态与电压趋势推断。板卡通过 GPIO 4 的 1/3 分压采样估算电量，没有独立充电状态脚。
+- 上下滑动或短按 USER（GPIO 18）切页。手势触发后播放 180 ms 纵向动画，页面不随手指连续拖动。触摸每 10 ms 轮询一次。64×64 的 25% 稀疏网点模拟灰阶，LVGL 使用 `LV_DISPLAY_RENDER_MODE_DIRECT` 局部脏区重绘，同一帧只提交一次 SPI 发送。
+- 14 px、1-bit 字库覆盖 ASCII、20,992 个基本区汉字、日语平假名／片假名／半角片假名、中日标点，以及西班牙语所需的 Latin-1 重音字符和倒标点。
+
+## 七个页面
+
+| 页 | 屏幕内容与操作 |
+| --- | --- |
+| 1 · 首页 | 网点灰底的 Bento 仪表盘。左侧反色大时钟卡显示日期、星期胶囊、时分秒和 PC 的 CPU／内存摘要。右侧两卡分别显示桥接服务从 Open-Meteo 获取的室外天气和板载 SHTC3 实测温湿度。点底部 AI 助手或期货卡进入对应页面。时钟支持 RTC 和联网校时。 |
+| 2 · AI 状态 | Codex、Antigravity 各占一张圆角卡。状态胶囊旁显示任务标题，长标题单行省略。更新时间和来源帮助判断任务状态是否仍有效。底部状态条显示 PC Bridge 的连接情况。数据由电脑端采集或通过状态上报接口写入。 |
+| 3 · 用量与额度 | 点「剩余额度」查看 Codex／AGY 双列数据。每列显示 5 小时与每周窗口的剩余百分比、重置倒计时和十格网点进度条，底部汇总今日 Token 和费用。点「Token统计」切换今日／本月统计、占比条和近七天柱状图。额度由 PC Bridge 读取本机数据，约 20 秒刷新，采集异常时使用可用缓存。 |
+| 4 · 行情 | NQ、ES、BTC、GC、HSI、IF、IM 七行主力期货显示买一、卖一和涨跌幅。桥接端以约两秒节奏更新新浪行情，实际新鲜度取决于交易时段和上游。点任意行查看该合约的全屏 K 线。 |
+| 5 · 电脑 | CPU、内存和磁盘各有进度条，同时列出已用／总内存 GB、剩余磁盘 GB 和系统运行时长。指标来自运行 PC Bridge 的电脑。 |
+| 6 · IO | GPIO 1、2、3、17 各占一行。点「低」「高」输出电平，点「ADC」读取电压，点「PWM」输出并显示占空比。初次选择 PWM 为 50%，重复点按在 25%、50%、75% 间循环。GPIO 17 禁用 ADC 以避开 ADC2 与 Wi-Fi 冲突。接口为 3.3 V 逻辑，不耐 5 V。 |
+| 7 · 音乐 | 与 iPhone 蓝牙配对后，通过 Apple Media Service（AMS）获取曲名和进度，通过蓝牙媒体控制操作手机，无需板载发声。黑底白卡上有同心纹路黑胶、播放唱针、蓝牙状态胶囊和进度条。桥接端按歌曲查询网易云 LRC，全宽区域同步显示前后共三行歌词，当前行黑底高亮，长文本平滑循环滚动。底部五键依次为音量减、上一首、播放／暂停、下一首、音量加，支持 HID 媒体键。 |
+
+### 全屏 K 线
+
+点行情行后，图表覆盖整个 400×300 屏幕。点「5分」或「日线」切换周期，每次最多请求 84 根历史 OHLC，单屏显示最多 42 根。高、中、低三条参考线对应右侧价格轴，左、中、右时间刻度标出当前区间。在图表内左右滑动，或点底部 `<`、`>`，每次平移 14 根，纵轴随可见数据重新计算。关闭弹窗返回行情表。
+
+### 全屏 Wi-Fi 配网
+
+点顶栏 Wi-Fi，扫描并选择附近的 2.4 GHz 热点。使用屏内键盘切换小写、大写和符号输入密码，提交连接。凭据保存在板上 NVS，重启后可复用。
+
+## 在电脑上启动 PC Bridge
+
+在仓库根目录运行以下命令，再用同一台电脑的浏览器打开[实时原型预览](http://127.0.0.1:8765/)。预览读取桥接数据，板上触摸、ADC 和蓝牙功能需要真机验证。
+
+```powershell
+python apps/desk-hud/pc-bridge/server.py --host 0.0.0.0 --port 8765
 ```
 
-## 官方资料
+板卡和电脑需处于可互访的可信局域网，并允许板卡访问电脑的 TCP 8765 端口。只在本机预览可把监听地址改为 127.0.0.1。按需将 pc-bridge 下的 config.example.json 复制为 config.json，按本机情况填写城市、行情列表和用量数据路径。
 
-- 官方仓库：<https://github.com/waveshareteam/ESP32-S3-Touch-RLCD-4.2B>
-- 官方验证工具链：ESP-IDF `v6.0.2` / Arduino-ESP32 `3.3.12` / LVGL `9.5.0`
-- 硬件引脚与工具链基线：见 [docs/HARDWARE.md](docs/HARDWARE.md)
+| HTTP 接口 | 用途 |
+| --- | --- |
+| GET / | 浏览器原型 |
+| GET /api/v1/health | 服务健康检查 |
+| GET /api/v1/snapshot | 获取 AI 状态、用量、天气、盘口和电脑指标的聚合快照 |
+| POST /api/v1/ai-status | 上报 AI 任务状态 |
+| GET /api/v1/kline?symbol=IF&interval=5m&limit=84 | 查询合约 OHLC，周期支持 5m 和 1d |
+| GET /api/v1/lyrics?title=歌名&artist=歌手 | 查询歌曲同步歌词，参数使用 URL 编码 |
 
-## Codex 协同信息
+## 构建、烧录与验收
 
-- **Codex Project Name**: `ESP32-S3-Touch-RLCD-4.2B`
-- **Codex Project ID**: `01a2547a-611b-78d1-ac45-9263e8c1a9d5`
-- **Workspace Path**: `C:\Users\jonyjiao\.gemini\antigravity\scratch\esp32-s3-touch-rlcd-4.2b`
+使用纯 ASCII、无空格路径，在已激活 ESP-IDF v6.0.2 的终端中执行。工程使用 LVGL 9.5.0，启用 MINIMAL_BUILD 和 ccache。首次构建需要下载组件。
+
+```powershell
+cd apps/desk-hud/firmware
+idf.py set-target esp32s3
+idf.py menuconfig
+idf.py build
+idf.py size
+```
+
+在 **Desk HUD Configuration** 中设置 Wi-Fi SSID、密码及 PC Bridge snapshot URL，例如 `http://192.168.1.100:8765/api/v1/snapshot`，把地址换成电脑的局域网 IP。生成的 sdkconfig 和固件产物可能含有凭据，请保存在本机。
+
+通过设备管理器确认板卡端口后，将 COMx 替换为实际端口。首次安装或分区表变化时运行完整烧录。相同布局下更新应用可用 app-flash。factory 应用分区起点为 0x10000，容量为 3 MiB。
+
+```powershell
+idf.py -p COMx flash monitor
+# 后续仅更新应用
+idf.py -p COMx app-flash
+```
+
+串口使用 115200 波特率。自动下载失败时按住 BOOT 接入 USB，出现下载端口后松开。在环境光下逐页检查导航、两种弹窗、K 线平移和板载温湿度。对照电脑预览检查桥接数据，再用配对的 iPhone 播放带歌词的歌曲验证媒体键与歌词同步。
+
+## 仓库目录
+
+| 路径 | 内容 |
+| --- | --- |
+| apps/desk-hud/firmware/ | ESP-IDF 工程、板级驱动、网络、蓝牙及扩展 IO |
+| apps/desk-hud/ui/ | LVGL 页面、交互、数据模型与点阵字库 |
+| apps/desk-hud/pc-bridge/ | Python HTTP 服务、采集器、配置样例及测试 |
+| apps/desk-hud/prototype/ | 由 PC Bridge 提供的浏览器预览 |
+| docs/ | 硬件基线、应用规格及 reference 下的官方原理图 |

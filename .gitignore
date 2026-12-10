@@ -23,3 +23,10 @@ vendor/
 Thumbs.db
 __pycache__/
 *.pyc
+
+# Local bridge settings and diagnostic output
+/apps/desk-hud/pc-bridge/config.json
+*.log
+.env
+.env.*
+!.env.example
