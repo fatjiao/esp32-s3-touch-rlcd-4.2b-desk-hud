@@ -1528,7 +1528,6 @@ void desk_hud_ui_init(lv_obj_t *parent)
     box(ui.root, 44, 25, 356, 1, 1);
 
     ui.view = lv_tileview_create(ui.root);
-    lv_obj_set_style_anim_duration(ui.view, 180, 0);
     lv_obj_remove_flag(ui.view, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(ui.view, page_gesture, LV_EVENT_GESTURE, NULL);
     lv_obj_set_pos(ui.view, 44, 26);
@@ -1613,7 +1612,7 @@ void desk_hud_ui_set_page(uint8_t page)
 {
     if (!ui.root || page >= PAGE_COUNT) return;
     lv_obj_update_layout(ui.view);
-    lv_tileview_set_tile_by_index(ui.view, 0, page, LV_ANIM_ON);
+    lv_tileview_set_tile_by_index(ui.view, 0, page, LV_ANIM_OFF);
     page_marker(page);
 }
 
