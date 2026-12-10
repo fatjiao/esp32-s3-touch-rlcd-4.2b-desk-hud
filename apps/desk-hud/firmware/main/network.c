@@ -140,6 +140,7 @@ static bool fetch_body(const char *url, int timeout_ms, char *body, size_t capac
     const esp_http_client_config_t config = {
         .url = url,
         .timeout_ms = timeout_ms,
+        .buffer_size_tx = 1536,
         .disable_auto_redirect = true,
         .event_handler = http_event,
         .user_data = &response,
