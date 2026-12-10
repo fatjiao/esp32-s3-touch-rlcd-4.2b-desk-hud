@@ -49,10 +49,10 @@ static const lv_image_dsc_t charging_icon = {
 
 #define BATTERY_FILL_WIDTH 22
 #define QUOTA_SEGMENT_COUNT 10
-#define USAGE_SHARE_WIDTH 164
+#define USAGE_SHARE_WIDTH 144
 #define USAGE_CHART_HEIGHT 64
 #define USAGE_CHART_BASELINE 91
-#define MUSIC_PROGRESS_WIDTH 148
+#define MUSIC_PROGRESS_WIDTH 104
 #define WIFI_ROW_HEIGHT 34
 
 typedef struct {
@@ -60,7 +60,17 @@ typedef struct {
 } quota_window_t;
 
 static const char *const pages[] = {"首页", "AI状态", "用量", "行情", "电脑", "拓展IO", "音乐"};
-static const char *const tabs[] = {"1首页", "2AI", "3用量", "4行情", "5电脑", "6IO", "7音乐"};
+static const uint8_t nav_bits[7][60] = {
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x00, 0x03, 0xfc, 0x00, 0x03, 0xfc, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x3c, 0x03, 0xc0, 0x3c, 0x03, 0xc0, 0x0f, 0xff, 0x00, 0x0f, 0xff, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0xff, 0x00, 0x0f, 0xff, 0x00, 0x3c, 0x03, 0xc0, 0x3c, 0x03, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0x03, 0xc0, 0x3c, 0x03, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x0f, 0xff, 0x00, 0x0f, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xc0, 0x00, 0x03, 0xc0, 0x00, 0x03, 0xc0, 0x00, 0x03, 0xc0, 0x00, 0xf3, 0xc0, 0x00, 0xf3, 0xc0, 0x00, 0xf3, 0xc0, 0x00, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0xc0, 0x00, 0x3f, 0xc0, 0x00, 0x03, 0xc0, 0x00, 0x03, 0xc0, 0x00, 0x0f, 0xc0, 0x00, 0x0f, 0xc0, 0x03, 0x3c, 0xc0, 0x03, 0x3c, 0xc0, 0x0f, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x3c, 0xc0, 0x00, 0x3c, 0xc0, 0x00, 0x30, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0xff, 0xc0, 0x3f, 0xff, 0xc0, 0x30, 0x00, 0xc0, 0x30, 0x00, 0xc0, 0x30, 0x00, 0xc0, 0x30, 0x00, 0xc0, 0x30, 0x00, 0xc0, 0x30, 0x00, 0xc0, 0x3f, 0xff, 0xc0, 0x3f, 0xff, 0xc0, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x00, 0x03, 0xfc, 0x00, 0x03, 0xfc, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x30, 0x00, 0x03, 0x30, 0x00, 0x0f, 0xff, 0x00, 0x0f, 0xff, 0x00, 0x3c, 0x03, 0xc0, 0x3c, 0x03, 0xc0, 0x0c, 0xf3, 0x00, 0x0c, 0xf3, 0x00, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x0c, 0x03, 0x00, 0x0c, 0x03, 0x00, 0x0f, 0xff, 0x00, 0x0f, 0xff, 0x00, 0x00, 0xcc, 0x00, 0x00, 0xcc, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xff, 0xc0, 0x03, 0xff, 0xc0, 0x03, 0x00, 0xc0, 0x03, 0x00, 0xc0, 0x03, 0xff, 0xc0, 0x03, 0xff, 0xc0, 0x03, 0x00, 0xc0, 0x03, 0x00, 0xc0, 0x03, 0x00, 0xc0, 0x03, 0x00, 0xc0, 0x0f, 0x0f, 0xc0, 0x0f, 0x0f, 0xc0, 0x3f, 0x0f, 0xc0, 0x3f, 0x0f, 0xc0, 0x3c, 0x0f, 0x00, 0x3c, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
+};
+static uint8_t nav_pixels[7][2][68];
+static lv_image_dsc_t nav_images[7][2];
 static const char *const weekdays[] = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
 
 #define HALFTONE_ROW_PAIR 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, \
@@ -88,6 +98,7 @@ static struct {
     lv_obj_t *outdoor_range, *outdoor_humidity, *indoor_temp, *indoor_humidity;
     lv_obj_t *home_ai_state[2], *home_quote_symbol[2], *home_quote_change[2];
     lv_obj_t *cards[2], *ai_names[2], *ai_states[2], *titles[2], *updates[2], *bridge;
+    lv_obj_t *bridge_sync;
     lv_obj_t *quota_view, *token_view, *usage_tabs[2], *quota_today;
     quota_window_t quota_windows[2][2];
     lv_obj_t *usage_period, *usage_tokens, *usage_cost;
@@ -330,6 +341,7 @@ static void render_ai(void)
         invert(ui.cards[i], highlighted);
         lv_color_t text_color = highlighted ? lv_color_white() : lv_color_black();
         lv_obj_set_style_text_color(ui.ai_names[i], text_color, 0);
+        lv_obj_set_style_border_color(ui.ai_states[i], text_color, 0);
         lv_obj_set_style_text_color(ui.ai_states[i], text_color, 0);
         lv_obj_set_style_text_color(ui.titles[i], text_color, 0);
         lv_obj_set_style_text_color(ui.updates[i], text_color, 0);
@@ -342,6 +354,7 @@ static void render_ai(void)
     }
     lv_label_set_text_fmt(ui.pill, "%s %s", names[lead], state_name(agents[lead]->state));
     invert(ui.pill, active(agents[lead]->state));
+    lv_label_set_text(ui.bridge_sync, d->bridge_online ? "???" : "????");
     lv_label_set_text(ui.bridge, d->bridge_online ? "PC 桥接：在线" : "PC 桥接：离线");
 }
 
@@ -602,11 +615,11 @@ static void format_book_price(char *text, size_t size, float value)
 
 static void render_market(void)
 {
-    int pitch = ui.data.market_count == DESK_HUD_MARKET_MAX ? 29 : 31;
+    int pitch = ui.data.market_count == DESK_HUD_MARKET_MAX ? 31 : 35;
     for (unsigned i = 0; i < DESK_HUD_MARKET_MAX; i++) {
         const desk_hud_quote_t *q = &ui.data.market[i];
         hide(ui.rows[i], i >= ui.data.market_count);
-        lv_obj_set_y(ui.rows[i], 18 + (int)i * pitch);
+        lv_obj_set_y(ui.rows[i], 23 + (int)i * pitch);
         lv_label_set_text_fmt(ui.symbols[i], "%s%s", q->symbol, q->stale ? " *" : "");
         if (q->valid) {
             if (q->has_book) {
@@ -634,7 +647,7 @@ static void render_pc(void)
     const bool valid[] = {pc->cpu_valid, pc->mem_valid, pc->disk_valid};
     for (unsigned i = 0; i < 3; i++) {
         float pct = values[i] < 0 ? 0 : values[i] > 100 ? 100 : values[i];
-        lv_obj_set_width(ui.pc_fill[i], (int)(3.56f * pct + 0.5f));
+        lv_obj_set_width(ui.pc_fill[i], (int)(3.06f * pct + 0.5f));
         hide(ui.pc_fill[i], !valid[i] || pct < 0.15f);
         if (!valid[i]) lv_label_set_text(ui.pc_value[i], "--");
     }
@@ -689,7 +702,10 @@ static void page_marker(uint8_t page)
 {
     ui.page = page;
     lv_label_set_text(ui.page_tag, pages[page]);
-    for (unsigned i = 0; i < PAGE_COUNT; i++) invert(ui.nav[i], i == page);
+    for (unsigned i = 0; i < PAGE_COUNT; i++) {
+        invert(ui.nav[i], i == page);
+        lv_image_set_src(lv_obj_get_child(ui.nav[i], 0), &nav_images[i][i == page]);
+    }
     hide(ui.overlay, true);
     if (page == MUSIC_PAGE) render_music();
 }
@@ -1024,25 +1040,25 @@ static void build_home(lv_obj_t *tile)
     font_24 = &lv_font_montserrat_24;
 #endif
     const lv_font_t *font_clock = DESK_HUD_FONT_CLOCK;
-    lv_obj_t *clock = box(tile, 10, 8, 236, 168, 0);
+    lv_obj_t *clock = box(tile, 8, 8, 198, 184, 0);
     lv_obj_set_style_radius(clock, 12, 0);
     invert(clock, true);
-    ui.date = home_label(clock, 14, 14, 140, font_cn, "");
-    lv_obj_t *weekday = box(clock, 174, 10, 48, 24, 0);
+    ui.date = home_label(clock, 8, 14, 130, font_cn, "");
+    lv_obj_t *weekday = box(clock, 140, 10, 48, 24, 0);
     lv_obj_set_style_radius(weekday, LV_RADIUS_CIRCLE, 0);
     ui.weekday = home_label(weekday, 0, (24 - font_cn->line_height) / 2, 48, font_cn, "");
     lv_obj_set_style_text_align(ui.weekday, LV_TEXT_ALIGN_CENTER, 0);
 
     const int baseline = 97;
-    ui.clock = home_label(clock, 14, baseline - font_clock->line_height + font_clock->base_line,
-                          160, font_clock, "");
+    ui.clock = home_label(clock, 4, baseline - font_clock->line_height + font_clock->base_line,
+                          150, font_clock, "");
     lv_obj_set_style_text_align(ui.clock, LV_TEXT_ALIGN_RIGHT, 0);
-    ui.seconds = home_label(clock, 176, baseline - font_20->line_height + font_20->base_line,
+    ui.seconds = home_label(clock, 154, baseline - font_20->line_height + font_20->base_line,
                             46, font_20, "");
-    box(clock, 14, 127, 208, 1, 0);
-    ui.home_system = home_label(clock, 14, 139, 208, font_cn, "");
+    box(clock, 8, 138, 182, 1, 0);
+    ui.home_system = home_label(clock, 8, 152, 182, font_cn, "");
 
-    lv_obj_t *outdoor = box(tile, 254, 8, 136, 96, 2);
+    lv_obj_t *outdoor = box(tile, 214, 8, 134, 106, 2);
     lv_obj_set_style_radius(outdoor, 12, 0);
     ui.outdoor_title = home_label(outdoor, 8, 6, 116, font_cn, "");
     ui.outdoor_temp = home_label(outdoor, 8, 32, 73, font_24, "");
@@ -1054,15 +1070,15 @@ static void build_home(lv_obj_t *tile)
     ui.outdoor_humidity = home_label(outdoor, 79, 66, 45, font_cn, "");
     lv_obj_set_style_text_align(ui.outdoor_humidity, LV_TEXT_ALIGN_RIGHT, 0);
 
-    lv_obj_t *indoor = box(tile, 254, 110, 136, 66, 2);
+    lv_obj_t *indoor = box(tile, 214, 122, 134, 70, 2);
     lv_obj_set_style_radius(indoor, 12, 0);
     home_label(indoor, 8, 6, 116, font_cn, "室内 · SHTC3");
     ui.indoor_temp = home_label(indoor, 8, 28, 67, font_20, "");
     ui.indoor_humidity = home_label(indoor, 75, 28, 49, font_20, "");
     lv_obj_set_style_text_align(ui.indoor_humidity, LV_TEXT_ALIGN_RIGHT, 0);
 
-    lv_obj_t *ai = box(tile, 10, 184, 186, 56, 2);
-    lv_obj_t *market = box(tile, 204, 184, 186, 56, 2);
+    lv_obj_t *ai = box(tile, 8, 200, 166, 66, 2);
+    lv_obj_t *market = box(tile, 182, 200, 166, 66, 2);
     lv_obj_set_style_radius(ai, 10, 0);
     lv_obj_set_style_radius(market, 10, 0);
     home_label(ai, 8, 2, 166, font_cn, "AI 助手 ▸");
@@ -1070,11 +1086,11 @@ static void build_home(lv_obj_t *tile)
     const char *names[] = {"Codex", "Antigravity"};
     for (unsigned i = 0; i < 2; i++) {
         const int y = 18 + 16 * (int)i;
-        home_label(ai, 8, y, 103, font_cn, names[i]);
-        ui.home_ai_state[i] = home_label(ai, 111, y, 63, font_cn, "");
+        home_label(ai, 8, y, 81, font_cn, names[i]);
+        ui.home_ai_state[i] = home_label(ai, 89, y, 65, font_cn, "");
         lv_obj_set_style_text_align(ui.home_ai_state[i], LV_TEXT_ALIGN_RIGHT, 0);
-        ui.home_quote_symbol[i] = home_label(market, 8, y, 92, font_cn, "");
-        ui.home_quote_change[i] = home_label(market, 100, y, 74, font_cn, "");
+        ui.home_quote_symbol[i] = home_label(market, 8, y, 72, font_cn, "");
+        ui.home_quote_change[i] = home_label(market, 80, y, 74, font_cn, "");
         lv_obj_set_style_text_align(ui.home_quote_change[i], LV_TEXT_ALIGN_RIGHT, 0);
     }
     click(ai, jump, 1);
@@ -1085,17 +1101,28 @@ static void build_ai(lv_obj_t *tile)
 {
     const char *names[] = {"CODEX", "ANTIGRAVITY"};
     for (unsigned i = 0; i < 2; i++) {
-        lv_obj_t *card = ui.cards[i] = box(tile, 10, 8 + 91 * i, 380, 85, 2);
+        lv_obj_t *card = ui.cards[i] = box(tile, 8, 8 + 112 * i, 340, 104, 2);
+        lv_obj_set_style_radius(card, 10, 0);
         ui.ai_names[i] = label(card, 9, 8, 220, names[i]);
-        ui.ai_states[i] = label(card, 240, 8, 128, "");
-        lv_obj_set_style_text_align(ui.ai_states[i], LV_TEXT_ALIGN_RIGHT, 0);
-        ui.titles[i] = label(card, 9, 33, 356, "");
+        ui.ai_states[i] = label(card, 262, 8, 64, "");
+        lv_obj_set_height(ui.ai_states[i], 20);
+        lv_obj_set_style_border_width(ui.ai_states[i], 1, 0);
+        lv_obj_set_style_radius(ui.ai_states[i], 6, 0);
+        lv_obj_set_style_text_align(ui.ai_states[i], LV_TEXT_ALIGN_CENTER, 0);
+        ui.titles[i] = label(card, 10, 38, 316, "");
 #ifdef DESK_HUD_FONT_CN
         lv_obj_set_style_text_font(ui.titles[i], DESK_HUD_FONT_CN, 0);
 #endif
-        ui.updates[i] = label(card, 9, 58, 356, "");
+        lv_obj_set_height(ui.titles[i], 22);
+        lv_label_set_long_mode(ui.titles[i], LV_LABEL_LONG_DOT);
+        ui.updates[i] = label(card, 10, 72, 316, "");
+        lv_obj_set_height(ui.updates[i], 20);
     }
-    ui.bridge = label(box(tile, 10, 191, 380, 35, 2), 9, 8, 356, "");
+    lv_obj_t *bridge_card = box(tile, 8, 232, 340, 34, 2);
+    lv_obj_set_style_radius(bridge_card, 10, 0);
+    ui.bridge_sync = label(bridge_card, 214, 6, 110, "");
+    lv_obj_set_style_text_align(ui.bridge_sync, LV_TEXT_ALIGN_RIGHT, 0);
+    ui.bridge = label(bridge_card, 9, 6, 204, "");
 }
 
 static void build_quota(lv_obj_t *view)
@@ -1103,23 +1130,24 @@ static void build_quota(lv_obj_t *view)
     const char *names[] = {"CODEX", "ANTIGRAVITY"};
     const char *periods[] = {"5h 剩余", "周 剩余"};
     for (unsigned i = 0; i < 2; i++) {
-        lv_obj_t *card = box(view, 10 + 194 * i, 0, 186, 168, 2);
-        lv_obj_t *head = box(card, 0, 0, 182, 24, 0);
+        lv_obj_t *card = box(view, 8 + 174 * i, 0, 166, 188, 2);
+        lv_obj_set_style_radius(card, 10, 0);
+        lv_obj_t *head = box(card, 0, 0, 162, 24, 0);
         invert(head, true);
-        lv_obj_t *name = label(head, 0, 3, 182, names[i]);
+        lv_obj_t *name = label(head, 0, 3, 162, names[i]);
         lv_obj_set_style_text_color(name, lv_color_white(), 0);
         lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
 #if LV_FONT_MONTSERRAT_16
         lv_obj_set_style_text_font(name, &lv_font_montserrat_16, 0);
 #endif
-        box(card, 8, 92, 166, 1, 1);
+        box(card, 8, 100, 146, 1, 1);
         for (unsigned j = 0; j < 2; j++) {
             quota_window_t *window = &ui.quota_windows[i][j];
-            int y = 27 + 72 * (int)j;
+            int y = 30 + 82 * (int)j;
             label(card, 8, y, 88, periods[j]);
-            window->reset = label(card, 96, y, 78, "");
+            window->reset = label(card, 78, y, 76, "");
             lv_obj_set_style_text_align(window->reset, LV_TEXT_ALIGN_RIGHT, 0);
-            window->percent = label(card, 8, y + 16, 166, "--");
+            window->percent = label(card, 8, y + 16, 146, "--");
             lv_obj_set_style_text_align(window->percent, LV_TEXT_ALIGN_CENTER, 0);
 #if LV_FONT_MONTSERRAT_26
             lv_obj_set_style_text_font(window->percent, &lv_font_montserrat_26, 0);
@@ -1127,26 +1155,27 @@ static void build_quota(lv_obj_t *view)
             lv_obj_set_style_text_font(window->percent, &lv_font_montserrat_24, 0);
 #endif
             for (unsigned segment = 0; segment < QUOTA_SEGMENT_COUNT; segment++) {
-                window->segments[segment] = box(card, 8 + 17 * segment, y + 46, 13, 13, 1);
+                window->segments[segment] = box(card, 7 + 15 * segment, y + 46, 13, 13, 1);
                 set_halftone(window->segments[segment]);
             }
         }
     }
 
-    lv_obj_t *today = box(view, 10, 174, 380, 28, 1);
+    lv_obj_t *today = box(view, 8, 194, 340, 30, 1);
     lv_obj_set_style_radius(today, 8, 0);
     const lv_font_t *font = DESK_HUD_FONT_CN;
     int y = (26 - font->line_height) / 2;
     home_label(today, 10, y, 70, font, "今日用量");
-    ui.quota_today = home_label(today, 88, y, 280, font, "--");
+    ui.quota_today = home_label(today, 88, y, 238, font, "--");
     lv_obj_set_style_text_align(ui.quota_today, LV_TEXT_ALIGN_RIGHT, 0);
 }
 
 static void build_token_stats(lv_obj_t *view)
 {
-    lv_obj_t *total = box(view, 10, 0, 186, 82, 2);
+    lv_obj_t *total = box(view, 8, 0, 166, 92, 2);
+        lv_obj_set_style_radius(total, 10, 0);
     ui.usage_period = label(total, 8, 6, 52, "");
-    lv_obj_t *hint = label(total, 87, 6, 87, "点按切换");
+    lv_obj_t *hint = label(total, 70, 6, 84, "点按切换");
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_RIGHT, 0);
     ui.usage_tokens = label(total, 8, 24, 166, "");
 #if LV_FONT_MONTSERRAT_24
@@ -1155,36 +1184,38 @@ static void build_token_stats(lv_obj_t *view)
     ui.usage_cost = label(total, 8, 56, 166, "");
     click(total, toggle_period, 0);
 
-    lv_obj_t *shares = box(view, 204, 0, 186, 82, 2);
+    lv_obj_t *shares = box(view, 182, 0, 166, 92, 2);
+        lv_obj_set_style_radius(shares, 10, 0);
     const char *names[] = {"CODEX 占比", "ANTIGRAVITY 占比"};
     for (unsigned i = 0; i < 2; i++) {
         int y = 6 + 35 * (int)i;
         label(shares, 8, y, 126, names[i]);
-        ui.usage_share[i] = label(shares, 134, y, 40, "");
+        ui.usage_share[i] = label(shares, 116, y, 38, "");
         lv_obj_set_style_text_align(ui.usage_share[i], LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_t *track = box(shares, 8, y + 18, USAGE_SHARE_WIDTH + 2, 9, 1);
         ui.usage_share_fill[i] = box(track, 0, 0, USAGE_SHARE_WIDTH, 7, 0);
         invert(ui.usage_share_fill[i], true);
     }
 
-    lv_obj_t *chart = box(view, 10, 90, 380, 114, 2);
+    lv_obj_t *chart = box(view, 8, 100, 340, 126, 2);
+        lv_obj_set_style_radius(chart, 10, 0);
     label(chart, 8, 4, 166, "近 7 天用量");
-    box(chart, 8, USAGE_CHART_BASELINE, 360, 1, 1);
+    box(chart, 8, USAGE_CHART_BASELINE, 320, 1, 1);
     for (unsigned i = 0; i < DESK_HUD_WEEK_DAYS; i++) {
-        int x = 9 + 51 * (int)i;
+        int x = 8 + 46 * (int)i;
         ui.usage_bars[i] = box(chart, x + 11, USAGE_CHART_BASELINE - 1, 29, 1, 0);
         invert(ui.usage_bars[i], true);
-        ui.usage_dates[i] = label(chart, x, USAGE_CHART_BASELINE + 3, 51, "");
+        ui.usage_dates[i] = label(chart, x, USAGE_CHART_BASELINE + 3, 46, "");
         lv_obj_set_style_text_align(ui.usage_dates[i], LV_TEXT_ALIGN_CENTER, 0);
     }
 }
 
 static void build_usage(lv_obj_t *tile)
 {
-    ui.usage_tabs[0] = action(tile, 10, 8, 186, 24, "剩余额度", select_usage_view, 0);
-    ui.usage_tabs[1] = action(tile, 204, 8, 186, 24, "Token统计", select_usage_view, 1);
-    ui.quota_view = box(tile, 0, 40, 400, 204, 0);
-    ui.token_view = box(tile, 0, 40, 400, 204, 0);
+    ui.usage_tabs[0] = action(tile, 8, 8, 166, 26, "剩余额度", select_usage_view, 0);
+    ui.usage_tabs[1] = action(tile, 182, 8, 166, 26, "Token统计", select_usage_view, 1);
+    ui.quota_view = box(tile, 0, 40, 356, 226, 0);
+    ui.token_view = box(tile, 0, 40, 356, 226, 0);
     build_quota(ui.quota_view);
     build_token_stats(ui.token_view);
     show_usage_view(false);
@@ -1192,19 +1223,20 @@ static void build_usage(lv_obj_t *tile)
 
 static void build_market(lv_obj_t *tile)
 {
-    label(tile, 10, 0, 380, "实时期货 · 买一/卖一 · 点按看5mK线");
+    label(tile, 10, 3, 336, "实时期货 · 买一/卖一 · 点按看5mK线");
     for (unsigned i = 0; i < DESK_HUD_MARKET_MAX; i++) {
-        lv_obj_t *row = ui.rows[i] = box(tile, 10, 18 + i * 29, 380, 27, 2);
+        lv_obj_t *row = ui.rows[i] = box(tile, 8, 23 + i * 35, 340, 32, 2);
+        lv_obj_set_style_radius(row, 10, 0);
         ui.symbols[i] = label(row, 8, 4, 68, "");
-        ui.prices[i] = label(row, 82, 4, 180, "");
-        ui.changes[i] = label(row, 271, 3, 99, "");
+        ui.prices[i] = label(row, 80, 6, 160, "");
+        ui.changes[i] = label(row, 244, 5, 84, "");
         lv_obj_set_style_text_align(ui.changes[i], LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_bg_opa(ui.changes[i], LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(ui.changes[i], 1, 0);
         lv_obj_set_style_border_color(ui.changes[i], lv_color_black(), 0);
         click(row, open_quote, i);
     }
-    ui.overlay = box(ui.root, 0, 28, 400, 250, 0);
+    ui.overlay = box(ui.root, 0, 0, 400, 300, 0);
     lv_obj_set_style_text_font(ui.overlay, DESK_HUD_FONT_CN, 0);
     lv_obj_add_flag(ui.overlay, LV_OBJ_FLAG_CLICKABLE);
     ui.detail_title = label(ui.overlay, 10, 9, 380, "");
@@ -1238,33 +1270,35 @@ static void build_pc(lv_obj_t *tile)
 {
     const char *names[] = {"CPU 占用", "内存占用", "C 盘空间"};
     for (unsigned i = 0; i < 3; i++) {
-        lv_obj_t *row = box(tile, 10, 8 + 60 * i, 380, 54, 2);
+        lv_obj_t *row = box(tile, 8, 8 + 74 * i, 340, 66, 2);
+        lv_obj_set_style_radius(row, 10, 0);
         label(row, 9, 5, 105, names[i]);
-        ui.pc_value[i] = label(row, 114, 5, 255, "");
+        ui.pc_value[i] = label(row, 114, 5, 212, "");
         lv_obj_set_style_text_align(ui.pc_value[i], LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_t *track = box(row, 9, 27, 362, 19, 2);
+        lv_obj_t *track = box(row, 9, 34, 316, 19, 2);
         ui.pc_fill[i] = box(track, 3, 3, 0, 13, 0);
         invert(ui.pc_fill[i], true);
     }
-    ui.uptime = label(box(tile, 10, 188, 380, 56, 2), 9, 19, 360, "");
+    ui.uptime = label(box(tile, 8, 230, 340, 36, 2), 9, 7, 316, "");
 }
 
 static void build_io(lv_obj_t *tile)
 {
     const char *modes[] = {"低", "高", "ADC", "PWM"};
     for (unsigned row = 0; row < DESK_HUD_EXT_IO_COUNT; row++) {
-        lv_obj_t *card = box(tile, 10, 8 + 60 * row, 380, 54, 2);
+        lv_obj_t *card = box(tile, 8, 8 + 66 * row, 340, 58, 2);
+        lv_obj_set_style_radius(card, 10, 0);
         lv_obj_t *name = label(card, 7, 18, 46, "");
         lv_label_set_text_fmt(name, "IO%u", (unsigned)desk_hud_ext_pins[row]);
         for (unsigned mode = 0; mode < 4; mode++) {
             bool disabled = desk_hud_ext_pins[row] == 17 && mode == DESK_HUD_IO_ADC;
-            lv_obj_t *button = box(card, 54 + 61 * mode, 8, 57, 38, 1);
-            lv_obj_t *caption = label(button, 1, 10, 55, disabled ? "无AD" : modes[mode]);
+            lv_obj_t *button = box(card, 50 + 50 * mode, 10, 46, 34, 1);
+            lv_obj_t *caption = label(button, 0, 7, 44, disabled ? "无AD" : modes[mode]);
             lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
             ui.io_buttons[row][mode] = button;
             if (!disabled) click(button, select_io, row * 4 + mode);
         }
-        ui.io_readings[row] = label(card, 300, 18, 70, "");
+        ui.io_readings[row] = label(card, 250, 18, 78, "");
         lv_obj_set_style_text_align(ui.io_readings[row], LV_TEXT_ALIGN_RIGHT, 0);
     }
 }
@@ -1279,7 +1313,7 @@ static void music_command(lv_event_t *event)
 static void build_music(lv_obj_t *tile)
 {
     lv_obj_set_style_bg_color(tile, lv_color_black(), 0);
-    lv_obj_t *record_card = box(tile, 10, 6, 88, 88, 0);
+    lv_obj_t *record_card = box(tile, 8, 8, 86, 86, 0);
     lv_obj_set_style_radius(record_card, 14, 0);
     lv_obj_t *record = box(record_card, 8, 8, 72, 72, 0);
     lv_obj_set_style_radius(record, LV_RADIUS_CIRCLE, 0);
@@ -1299,24 +1333,24 @@ static void build_music(lv_obj_t *tile)
     box(ui.music_needle, 0, 0, 2, 13, 0);
     hide(ui.music_needle, true);
 
-    lv_obj_t *info = box(tile, 104, 6, 286, 88, 0);
+    lv_obj_t *info = box(tile, 102, 8, 246, 86, 0);
     lv_obj_set_style_radius(info, 14, 0);
-    ui.music_title = label(info, 12, 8, 206, "暂无播放");
+    ui.music_title = label(info, 12, 8, 162, "暂无播放");
     lv_label_set_long_mode(ui.music_title, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_text_letter_space(ui.music_title, 1, 0);
-    ui.music_artist = label(info, 12, 30, 262, "—");
-    ui.music_status = label(info, 224, 8, 50, "待配");
+    ui.music_artist = label(info, 12, 30, 222, "—");
+    ui.music_status = label(info, 184, 8, 50, "待配");
     lv_obj_set_style_radius(ui.music_status, 10, 0);
     lv_obj_set_style_bg_opa(ui.music_status, LV_OPA_COVER, 0);
     invert(ui.music_status, true);
     lv_obj_set_style_text_align(ui.music_status, LV_TEXT_ALIGN_CENTER, 0);
-    invert(box(info, 12, 52, 262, 1, 0), true);
+    invert(box(info, 12, 52, 222, 1, 0), true);
 
-    lv_obj_t *lyric_card = box(tile, 10, 100, 380, 96, 0);
+    lv_obj_t *lyric_card = box(tile, 8, 102, 340, 112, 0);
     lv_obj_set_style_radius(lyric_card, 14, 0);
-    const int lyric_y[] = {8, 34, 66};
+    const int lyric_y[] = {12, 42, 80};
     for (int i = 0; i < 3; i++) {
-        lv_obj_t *line = ui.music_lines[i] = label(lyric_card, 8, lyric_y[i], 364, "");
+        lv_obj_t *line = ui.music_lines[i] = label(lyric_card, 8, lyric_y[i], 324, "");
         lv_obj_set_height(line, i == 1 ? 28 : 22);
         lv_obj_set_style_pad_top(line, i == 1 ? 6 : 3, 0);
         lv_label_set_long_mode(line, i == 1 ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);
@@ -1333,14 +1367,14 @@ static void build_music(lv_obj_t *tile)
     invert(ui.music_progress, true);
     lv_obj_set_style_radius(ui.music_progress, LV_RADIUS_CIRCLE, 0);
     hide(ui.music_progress, true);
-    ui.music_time = label(info, 166, 62, 108, "00:00 / --:--");
+    ui.music_time = label(info, 126, 62, 108, "00:00 / --:--");
     lv_obj_set_style_text_align(ui.music_time, LV_TEXT_ALIGN_RIGHT, 0);
 
     const struct { int x, width; const char *text; } controls[] = {
-        {74, 62, "|<"}, {142, 116, "播放"}, {264, 62, ">|"}, {10, 58, "音-"}, {332, 58, "音+"},
+        {65, 56, "|<"}, {126, 104, "播放"}, {235, 56, ">|"}, {10, 58, "音-"}, {296, 52, "音+"},
     };
     for (unsigned i = 0; i < sizeof(controls) / sizeof(controls[0]); i++) {
-        lv_obj_t *button = action(tile, controls[i].x, 202, controls[i].width, 40,
+        lv_obj_t *button = action(tile, controls[i].x, 224, controls[i].width, 42,
                                   controls[i].text, music_command, i);
         lv_obj_set_style_radius(button, 8, 0);
         if (i == DESK_HUD_MUSIC_PLAY_PAUSE) {
@@ -1367,12 +1401,14 @@ void desk_hud_ui_init(lv_obj_t *parent)
     ui.root = box(parent, 0, 0, 400, 300, 0);
     lv_obj_add_event_cb(ui.root, root_deleted, LV_EVENT_DELETE, NULL);
     lv_obj_set_style_text_font(ui.root, DESK_HUD_FONT_CN, 0);
-    lv_obj_t *tag_box = box(ui.root, 6, 3, 74, 20, 0);
+    lv_obj_t *tag_box = box(ui.root, 50, 3, 62, 20, 0);
+    lv_obj_set_style_radius(tag_box, 4, 0);
     invert(tag_box, true);
-    ui.page_tag = label(tag_box, 2, 2, 70, "");
+    ui.page_tag = label(tag_box, 2, 2, 58, "");
     lv_obj_set_style_text_align(ui.page_tag, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(ui.page_tag, lv_color_white(), 0);
-    ui.pill = label(ui.root, 84, 3, 156, "");
+    ui.pill = label(ui.root, 116, 3, 116, "");
+    lv_obj_set_style_radius(ui.pill, 4, 0);
     lv_obj_set_height(ui.pill, 20);
     lv_label_set_long_mode(ui.pill, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_pad_hor(ui.pill, 4, 0);
@@ -1381,7 +1417,7 @@ void desk_hud_ui_init(lv_obj_t *parent)
     lv_obj_set_style_border_color(ui.pill, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(ui.pill, LV_OPA_COVER, 0);
     click(ui.pill, jump, 1);
-    ui.wifi = label(ui.root, 244, 5, 76, "");
+    ui.wifi = label(ui.root, 264, 5, 56, "");
     lv_obj_set_height(ui.wifi, 18);
     lv_label_set_long_mode(ui.wifi, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(ui.wifi, LV_TEXT_ALIGN_RIGHT, 0);
@@ -1400,13 +1436,13 @@ void desk_hud_ui_init(lv_obj_t *parent)
     hide(ui.battery_bolt, true);
     lv_obj_t *battery_terminal = box(ui.root, 390, 11, 4, 5, 0);
     invert(battery_terminal, true);
-    box(ui.root, 0, 26, 400, 2, 1);
+    box(ui.root, 44, 25, 356, 1, 1);
 
     ui.view = lv_tileview_create(ui.root);
     lv_obj_remove_flag(ui.view, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(ui.view, page_gesture, LV_EVENT_GESTURE, NULL);
-    lv_obj_set_pos(ui.view, 0, 28);
-    lv_obj_set_size(ui.view, 400, 250);
+    lv_obj_set_pos(ui.view, 44, 26);
+    lv_obj_set_size(ui.view, 356, 274);
     lv_obj_set_style_text_font(ui.view, DESK_HUD_FONT_CN, 0);
     lv_obj_set_style_bg_color(ui.view, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(ui.view, LV_OPA_COVER, 0);
@@ -1433,15 +1469,26 @@ void desk_hud_ui_init(lv_obj_t *parent)
     build_pc(ui.tiles[4]);
     build_io(ui.tiles[5]);
     build_music(ui.tiles[MUSIC_PAGE]);
-    box(ui.root, 0, 278, 400, 2, 1);
     for (unsigned i = 0; i < PAGE_COUNT; i++) {
-        ui.nav[i] = label(ui.root, 2 + 57 * i, 280, 54, tabs[i]);
-        lv_obj_set_height(ui.nav[i], 19);
-        lv_obj_set_style_pad_top(ui.nav[i], 2, 0);
-        lv_obj_set_style_bg_opa(ui.nav[i], LV_OPA_COVER, 0);
-        lv_obj_set_style_text_align(ui.nav[i], LV_TEXT_ALIGN_CENTER, 0);
+        ui.nav[i] = box(ui.root, 0, 3 + 42 * i, 44, 42, 0);
+        for (unsigned selected = 0; selected < 2; selected++) {
+            uint8_t *pixels = nav_pixels[i][selected];
+            memset(pixels, selected ? 0 : 255, 4);
+            memset(pixels + 4, selected ? 255 : 0, 4);
+            pixels[3] = pixels[7] = 255;
+            memcpy(pixels + 8, nav_bits[i], sizeof(nav_bits[i]));
+            nav_images[i][selected] = (lv_image_dsc_t){
+                .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_I1,
+                           .w = 20, .h = 20, .stride = 3},
+                .data_size = 68, .data = pixels
+            };
+        }
+        lv_obj_t *icon = lv_image_create(ui.nav[i]);
+        lv_obj_set_pos(icon, 11, 11);
         click(ui.nav[i], jump, i);
+        if (i) invert(box(ui.root, 0, 3 + 42 * i, 42, 1, 0), true);
     }
+    invert(box(ui.root, 42, 0, 2, 300, 0), true);
     lv_obj_add_event_cb(ui.view, tile_changed, LV_EVENT_VALUE_CHANGED, NULL);
     build_wifi();
     desk_hud_ui_set_page(0);
