@@ -400,7 +400,7 @@
   }
   .usage-tabs button { font-size: 14px; }
   .usage-tabs button[aria-pressed="true"] { background: #000; color: #fff; }
-  .quota-view { display: grid; grid-template-rows: 168px 28px; gap: 6px; }
+  .quota-view { display: grid; grid-template-rows: 178px 28px; gap: 6px; }
   .quota-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .usage-view[hidden] { display: none; }
   .quota-card {
@@ -417,12 +417,12 @@
     line-height: 26px;
     text-align: center;
   }
-  .quota-window { display: grid; grid-template-rows: 16px 1fr 13px; padding: 4px 8px 5px; }
+  .quota-window { display: grid; grid-template-rows: 16px 1fr 9px; padding: 4px 8px 5px; }
   .quota-window + .quota-window { border-top: 1px solid #000; }
   .quota-window-label { font-size: 12px; font-weight: 700; line-height: 16px; }
-  .quota-value { align-self: center; text-align: center; font-size: 26px; font-weight: 800; line-height: 30px; }
+  .quota-value { align-self: center; text-align: center; font-size: 20px; font-weight: 800; line-height: 24px; }
   .quota-segments { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
-  .quota-segments span { height: 13px; border: 1px solid #000; background: var(--halftone); }
+  .quota-segments span { height: 9px; border: 1px solid #000; background: var(--halftone); }
   .quota-segments .filled { background: #000; }
   .quota-today {
     padding: 0 10px;
@@ -495,7 +495,7 @@
   }
   .mkt-row {
     display: grid;
-    grid-template-columns: 48px minmax(0, 1fr) 154px 66px;
+    grid-template-columns: minmax(0, 1fr) 146px 62px;
     column-gap: 6px;
     align-items: center;
     border: 2px solid var(--ink);
@@ -506,6 +506,8 @@
     font-weight: 700;
     cursor: pointer;
   }
+  .mkt-row, .mkt-row > span { white-space: nowrap; overflow: hidden; }
+  .mkt-row > span { text-overflow: ellipsis; }
   .mkt-table:has(.mkt-row:nth-child(8)) .mkt-row { height: 26px; }
   .mkt-price { text-align: right; white-space: nowrap; }
   .mkt-chg {
@@ -719,10 +721,10 @@
   .home-shortcuts {grid-template-columns:166px 166px;height:66px}
   .ai-card {height:104px;position:relative;border-radius:10px;padding:0}
   .ai-card .row,.ai-title,.ai-meta {position:absolute;left:10px;right:10px}
-  .ai-card .row {top:8px}.ai-state-tag {width:64px;height:20px;text-align:center;border:1px solid;border-radius:6px}
+  .ai-card .row {top:8px}.ai-state-tag {white-space: nowrap; line-height: 18px; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 0 6px; width:64px;height:20px;text-align:center;border:1px solid;border-radius:6px}
   .ai-title {top:38px;height:22px;width:316px}.ai-meta {top:72px;height:20px}.ai-meta span+span {display:none}
   .ai-card+.box {height:34px;border-radius:10px}
-  .usage-tabs {flex-basis:26px}.quota-card {height:188px;border-radius:10px}
+  .usage-tabs {flex-basis:26px}.quota-card {overflow:hidden;border-radius:10px}
   .io-row {height:58px;border-radius:10px;grid-template-columns:42px repeat(4,46px) 1fr}.io-row button {height:34px}
   .music-page {grid-template-rows:86px 112px 42px}.music-top {grid-template-columns:86px 246px;gap:8px}
   .music-title {width:162px}.music-progress {grid-template-columns:104px 1fr}
@@ -821,7 +823,7 @@
             <div class="ai-card highlight" id="cardCodex">
               <div class="row">
                 <span class="bold" style="font-size:14px;">CODEX · ESP32-S3-RLCD-4.2B</span>
-                <span class="ai-state-tag" id="codexTag">RUNNING</span>
+                <span class="ai-state-tag" id="codexTag">运行中</span>
               </div>
               <div class="ai-title" id="codexTitle">正在构建 LVGL 9.5 桌面提示台 UI 与 PC 模拟器</div>
               <div class="ai-meta mono">
@@ -833,7 +835,7 @@
             <div class="ai-card" id="cardAg">
               <div class="row">
                 <span class="bold" style="font-size:14px;">ANTIGRAVITY · 主控协同</span>
-                <span class="ai-state-tag" id="agTag">WAIT INPUT</span>
+                <span class="ai-state-tag" id="agTag">待确认</span>
               </div>
               <div class="ai-title" id="agTitle">等待确认 400×300 原型排版后派单给 Codex</div>
               <div class="ai-meta mono">
@@ -1446,11 +1448,11 @@ function renderMarketRows(quotes) {
     const hasBook = q.has_book !== false && Number.isFinite(q.bid) && q.bid > 0 &&
       Number.isFinite(q.ask) && q.ask > 0;
     const price = hasBook ? `${bookPrice(q.bid)}/${bookPrice(q.ask)}` : q.price;
-    [q.sym + (q.stale ? " *" : ""), q.name, price, q.chg].forEach((value, i) => {
+    [q.sym + (q.stale ? " *" : "") + " " + q.name, price, q.chg].forEach((value, i) => {
       const cell = document.createElement("span");
       cell.textContent = value;
-      if (i === 2) cell.className = "mkt-price mono";
-      if (i === 3) cell.className = "mkt-chg mono" + (q.up ? " up" : "");
+      if (i === 1) cell.className = "mkt-price mono";
+      if (i === 2) cell.className = "mkt-chg mono" + (q.up ? " up" : "");
       row.appendChild(cell);
     });
     row.addEventListener("click", () => openMarketDetail(q));
@@ -1620,7 +1622,7 @@ document.querySelectorAll("[data-ai]").forEach(btn => {
     const pill = document.getElementById("sbAiPill");
     pill.textContent = p.pill;
     pill.classList.toggle("alert", p.alert);
-    document.getElementById("codexTag").textContent = p.cTag.replace("_", " ");
+    document.getElementById("codexTag").textContent = HOME_AI_STATES[p.cTag];
     document.getElementById("codexTitle").textContent = p.cTitle;
     document.getElementById("codexMeta").textContent = p.cMeta;
     put("homeCodexState", HOME_AI_STATES[p.cTag]);
@@ -1929,7 +1931,7 @@ function renderLive(s, reconnecting) {
 
   const active = a => ["RUNNING","WAIT_INPUT"].includes(a.state);
   for (const [prefix, agent, card] of [["codex",ai_status.codex,"cardCodex"],["ag",ai_status.antigravity,"cardAg"]]) {
-    put(prefix + "Tag", agent.state.replace("_"," "));
+    put(prefix + "Tag", HOME_AI_STATES[agent.state] ?? "未知");
     put(prefix + "Title", agent.title || "暂无任务");
     put(prefix + "Meta", agent.updated_at ? `更新于 ${Math.max(0,clock.unix-agent.updated_at)}s 前` : agent.source);
     el(card).classList.toggle("highlight",active(agent));
