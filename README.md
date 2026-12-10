@@ -1,6 +1,63 @@
-﻿# Desk HUD · 黑白触摸桌面仪表盘
+# ESP32-S3-Touch-RLCD-4.2B Desk HUD
 
 把 Waveshare ESP32-S3-Touch-RLCD-4.2B 放在桌边，一眼看时间、环境、AI 任务和期货行情，也可以控制扩展引脚和 iPhone 音乐。板卡负责显示、触摸和本地外设，电脑上的 Python 桥接服务负责聚合桌面与网络数据。
+
+![ESP-IDF v6.0.2](https://img.shields.io/badge/ESP--IDF-v6.0.2-32576a) ![LVGL 9.5](https://img.shields.io/badge/LVGL-9.5-32576a) ![400×300 单色 RLCD](https://img.shields.io/badge/RLCD-400x300_1bit-333333) ![源码可阅](https://img.shields.io/badge/source-available-526b52)
+
+| 七页巡览 | 全屏 K 线 | 黑胶与同步歌词 |
+| :---: | :---: | :---: |
+| ![七个导航图标依次点亮](docs/media/tour-pages.gif) | ![平移历史行情并切换周期](docs/media/kline-demo.gif) | ![播放进度与三行演示歌词](docs/media/music-lyrics.gif) |
+
+动图取自浏览器原型的演示数据。三段动画分别展示左栏切页、每次平移 14 根 K 线，以及播放时逐句高亮的歌词。
+
+## 硬件小白 5 步零基础点亮教程
+
+![从准备数据线到 iPhone 音乐控制的五个环节](docs/media/quickstart-flow.svg)
+
+**准备清单**　Waveshare ESP32-S3-Touch-RLCD-4.2B、一根**支持数据传输的 USB-C 线**和一台 Windows 电脑。纯充电线只能供电。16～32 GB FAT32 microSD 卡可选。下载并解压本仓库到无空格的英文目录，例如 `C:\desk-hud`。
+
+### 1 · 先在电脑上玩
+
+安装 Python 3，在仓库根目录打开 PowerShell，运行下方命令，保留这个窗口。在同一台电脑上打开 [400×300 实时预览](http://127.0.0.1:8765/)，点左侧图标切页，再点行情行打开 K 线。此步无需开发板。
+
+```powershell
+python apps/desk-hud/pc-bridge/server.py --host 0.0.0.0 --port 8765
+```
+
+### 2 · 安装编译环境
+
+安装 VS Code，在扩展面板搜索 **ESP-IDF**，安装 Espressif 发布的扩展。按 Ctrl+Shift+P，通过 ESP-IDF 的安装向导安装工具链并选择 **v6.0.2**。用「文件 → 打开文件夹」选择仓库中的 `apps/desk-hud/firmware`，在 ESP-IDF 命令中将目标芯片设为 **esp32s3**。
+
+### 3 · 告诉板子怎样找到电脑
+
+电脑连接家里的 Wi-Fi，打开 PowerShell 输入 `ipconfig`，找到当前无线局域网适配器的 **IPv4 地址**。在 VS Code 按 Ctrl+Shift+P，打开 **ESP-IDF: SDK Configuration Editor**，找到 **Desk HUD Configuration**。填入 2.4 GHz Wi-Fi 名称、密码，并将快照地址设为 `http://<电脑IP>:8765/api/v1/snapshot`，将地址中的 `<电脑IP>`（含尖括号）替换为刚查到的 IPv4 地址，保存。凭据留在本机。
+
+烧录后也可点屏幕顶栏 Wi-Fi，点「扫描」搜索热点，选中后用软键盘输入密码。这里扫描的是附近热点。
+
+### 4 · 插线并烧录
+
+先打开 Windows 设备管理器的「端口（COM 和 LPT）」，插入开发板，记下新增的 COM 号。在 VS Code 底栏选这个端口，烧录方式选 **UART**。点 ESP-IDF 的火苗烧录按钮，按提示编译并烧录；也可在命令面板选择 **Build, Flash and Monitor**。第一次构建会下载组件。看到板子重启后，在环境光下查看首页时钟，点左栏检查切页。
+
+以后只改应用代码、分区布局相同时，在固件目录的 ESP-IDF 终端运行 `idf.py -p COMx app-flash`（换成实际端口）。只写应用可缩短更新时间，耗时取决于编译缓存和串口速率。
+
+### 5 · 连 iPhone，设置电脑登录自启
+
+在 iPhone「设置 → 蓝牙」中选择 **fatjiao DeskHUD** 配对，播放一首歌并打开板子的音乐页。声音从手机或耳机输出，板子显示曲名、控制播放，PC Bridge 按曲名和歌手查询同步歌词。
+
+要让 Bridge 随 Windows 登录静默启动，先关闭手动运行的服务。按 Win+R 输入 `shell:startup`，在打开的文件夹新建快捷方式。目标填入以下格式，将两个路径换成本机实际的完整路径（用 `where.exe pythonw` 查找无窗口解释器）。双击快捷方式后打开预览页确认服务已启动。
+
+```text
+"C:\Python\pythonw.exe" "C:\desk-hud\apps\desk-hud\pc-bridge\server.py" --host 0.0.0.0 --port 8765
+```
+
+### 小白常见排坑
+
+| 现象 | 怎么处理 |
+| --- | --- |
+| 找不到 COM 口 | 换已确认可传数据的线，直接插电脑 USB 口，拔插对照设备管理器。 |
+| 烧录卡在连接阶段 | 关闭占用串口的监视器。按住 BOOT，短按并松开 RESET，再松开 BOOT。重新确认下载模式下的 COM 号并烧录。 |
+| 顶栏显示 WiFi正常但没有数据 | 确认电脑与板子在同一可互访的 2.4 GHz Wi-Fi，关闭访客网络隔离。在电脑浏览器用局域网 IP 打开快照地址，应看到 JSON。允许专用网络中的板子通过防火墙访问 TCP 8765，保持 Bridge 运行。 |
+| 网易云有声音却没有歌词 | 确认音乐页已有曲名和歌手，电脑能联网。若 iPhone 网易云版本提供「蓝牙设备显示歌词」，可尝试开启。板上三行歌词依赖 Bridge 查到匹配的带时间戳歌词，可换一首歌核对。 |
 
 ## 硬件与读屏
 
