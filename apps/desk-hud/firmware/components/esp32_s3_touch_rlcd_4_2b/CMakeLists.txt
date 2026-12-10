@@ -13,5 +13,5 @@ idf_component_register(
         esp_rlcd_st7305
         esp_lvgl_port
         lvgl
-    PRIV_REQUIRES esp_timer spiffs fatfs esp_psram waveshare__pcf85063a nvs_flash esp_lcd_touch_cst836u
+    PRIV_REQUIRES esp_driver_usb_serial_jtag esp_timer spiffs fatfs esp_psram waveshare__pcf85063a nvs_flash esp_lcd_touch_cst836u
 )

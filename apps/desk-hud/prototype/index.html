@@ -164,7 +164,8 @@
     background: var(--ink);
     border-radius: 0 1px 1px 0;
   }
-  .sb-battery-fill { display: block; height: 100%; background: var(--ink); border-radius: 1px; }
+  .sb-battery-bolt { position: absolute; width: 8px; height: 12px; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+    .sb-battery-fill { display: block; height: 100%; background: var(--ink); border-radius: 1px; }
 
   /* Main viewport area (250px) */
   .pages-viewport {
@@ -725,6 +726,7 @@
             <span id="sbBat">--</span>
             <span class="sb-battery-case" aria-hidden="true">
               <span class="sb-battery-fill" id="sbBatFill" style="width:0"></span>
+              <svg class="sb-battery-bolt" id="sbBatBolt" style="display:none" viewBox="0 0 8 12"><path d="M7 1 1 7h3l-2 4 5-6H4z" fill="black" stroke="white" stroke-width="1.5" paint-order="stroke"/></svg>
             </span>
           </span>
         </div>
@@ -1719,10 +1721,11 @@ setInterval(() => {
   else if (PAGE_NAMES[currentPage] === "MUSIC") renderMusic();
 }, 200);
 
-function renderBattery(percentage) {
+function renderBattery(percentage, charging) {
   const known = Number.isFinite(percentage) && percentage >= 0;
   const level = known ? Math.min(100, Math.round(percentage)) : 0;
   put("sbBat", known ? `${level}%` : "--");
+  el("sbBatBolt").style.display = known && charging ? "" : "none";
   el("sbBatFill").style.width = `${level}%`;
 }
 
@@ -1804,7 +1807,7 @@ function restoreDemo() {
   bridgeClock = null;
   updateClock();
   demoIds.forEach((id, i) => put(id, demoValues[i]));
-  renderBattery(demoBattery);
+  renderBattery(demoBattery, true);
   for (const key of ["ai", "wifi"]) {
     document.querySelector(`[data-${key}].active`).dispatchEvent(new Event("click"));
   }
@@ -1838,7 +1841,7 @@ function renderLive(s, reconnecting) {
   put("outHumidity", "湿" + humidity(weather.humidity_pct));
   put("inTemp", temperature(indoor.temp_c));
   put("inHumidity", humidity(indoor.humidity_pct));
-  renderBattery(device.battery_pct);
+  renderBattery(device.battery_pct, device.battery_charging);
 
   const active = a => ["RUNNING","WAIT_INPUT"].includes(a.state);
   for (const [prefix, agent, card] of [["codex",ai_status.codex,"cardCodex"],["ag",ai_status.antigravity,"cardAg"]]) {

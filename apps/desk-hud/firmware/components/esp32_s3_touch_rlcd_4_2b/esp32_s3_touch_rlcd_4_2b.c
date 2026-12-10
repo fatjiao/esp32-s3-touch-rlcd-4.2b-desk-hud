@@ -1,3 +1,4 @@
+#include "driver/usb_serial_jtag.h"
 #include <stdio.h>
 #include <limits.h>
 #include "esp_check.h"
@@ -136,11 +137,19 @@ static bool battery_read_error;
 
 static int battery_estimate_percent(int voltage_mv)
 {
-    /* Same voltage-based estimate as the Xiaozhi RLCD-4.2 board.
-     * This is not a coulomb counter; load/charging affects the estimate. */
-    int64_t v = voltage_mv;
-    int percent = (int)((-v * v + 9016 * v - 19189000) / 10000);
-    return percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    static const struct { int mv, pct; } curve[] = {
+        {3300, 0}, {3520, 8}, {3650, 20}, {3740, 40},
+        {3820, 60}, {3900, 78}, {3980, 90}, {4050, 100},
+    };
+    if (voltage_mv <= curve[0].mv) return 0;
+    for (size_t i = 1; i < sizeof(curve) / sizeof(curve[0]); ++i) {
+        if (voltage_mv <= curve[i].mv) {
+            int span = curve[i].mv - curve[i - 1].mv;
+            int rise = curve[i].pct - curve[i - 1].pct;
+            return curve[i - 1].pct + ((voltage_mv - curve[i - 1].mv) * rise + span / 2) / span;
+        }
+    }
+    return 100;
 }
 
 static void battery_poll(void *unused)
@@ -168,11 +177,25 @@ static void battery_poll(void *unused)
     battery_read_error = false;
     int64_t now = esp_timer_get_time();
     bool first = battery_updated_us == 0 || now - battery_updated_us > BSP_BATTERY_STALE_US;
+    int previous_mv = (battery_filtered_q4 + 8) / 16;
     if (first) battery_filtered_q4 = voltage_mv * 16;
     else battery_filtered_q4 += (voltage_mv * 16 - battery_filtered_q4) / 4;
     bsp_battery_info_t info = {
         .voltage_mv = (battery_filtered_q4 + 8) / 16,
     };
+    static bool trend_charging;
+    static int peak_mv;
+    if (first || usb_serial_jtag_is_connected()) {
+        trend_charging = false;
+        peak_mv = info.voltage_mv;
+    } else if (info.voltage_mv - previous_mv > 35) {
+        trend_charging = true;
+        peak_mv = info.voltage_mv;
+    } else if (trend_charging) {
+        if (info.voltage_mv > peak_mv) peak_mv = info.voltage_mv;
+        if (peak_mv - info.voltage_mv > 25) trend_charging = false;
+    }
+    info.charging = trend_charging;
     info.percent = battery_estimate_percent(info.voltage_mv);
     portENTER_CRITICAL(&battery_lock);
     battery_cache = info;
@@ -234,6 +257,8 @@ esp_err_t bsp_battery_get_info(bsp_battery_info_t *info)
     *info = battery_cache;
     int64_t updated = battery_updated_us;
     portEXIT_CRITICAL(&battery_lock);
+    info->charging |= usb_serial_jtag_is_connected();
+    if (info->charging && info->voltage_mv >= 4040) info->percent = 100;
     esp_err_t ret = updated == 0 ? ESP_ERR_INVALID_STATE :
         esp_timer_get_time() - updated > BSP_BATTERY_STALE_US ? ESP_ERR_TIMEOUT : ESP_OK;
     if (ret != ESP_OK) {

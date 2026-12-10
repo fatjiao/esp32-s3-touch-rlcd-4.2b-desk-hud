@@ -25,6 +25,28 @@ LV_FONT_DECLARE(desk_hud_font_cn_14);
 #define MUSIC_PAGE (PAGE_COUNT - 1)
 #define KLINE_PLOT_WIDTH 364
 #define KLINE_PLOT_HEIGHT 114
+/* Indexed palette: transparent, white outline, black bolt, unused. */
+static const uint8_t charging_pixels[] = {
+    0,0,0,0, 255,255,255,255, 0,0,0,255, 0,0,0,0,
+    0x00, 0x04,
+    0x00, 0x19,
+    0x00, 0x69,
+    0x01, 0xa4,
+    0x06, 0x94,
+    0x1a, 0xa9,
+    0x6a, 0xa4,
+    0x15, 0xa4,
+    0x06, 0x90,
+    0x1a, 0x40,
+    0x19, 0x00,
+    0x04, 0x00,
+};
+static const lv_image_dsc_t charging_icon = {
+    .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_I2,
+                .w = 8, .h = 12, .stride = 2 },
+    .data_size = sizeof(charging_pixels), .data = charging_pixels,
+};
+
 #define BATTERY_FILL_WIDTH 22
 #define QUOTA_SEGMENT_COUNT 10
 #define USAGE_SHARE_WIDTH 164
@@ -60,7 +82,7 @@ static const lv_image_dsc_t halftone_image = {
 
 static struct {
     lv_obj_t *root, *view, *tiles[PAGE_COUNT], *nav[PAGE_COUNT], *page_tag, *pill, *wifi;
-    lv_obj_t *battery, *battery_fill;
+    lv_obj_t *battery, *battery_fill, *battery_bolt;
     lv_obj_t *clock, *seconds, *date, *weekday, *home_system;
     lv_obj_t *outdoor_title, *outdoor_temp, *outdoor_condition, *outdoor_cache;
     lv_obj_t *outdoor_range, *outdoor_humidity, *indoor_temp, *indoor_humidity;
@@ -1372,6 +1394,10 @@ void desk_hud_ui_init(lv_obj_t *parent)
     lv_obj_set_style_radius(battery_frame, 3, 0);
     ui.battery_fill = box(battery_frame, 1, 1, 0, 7, 0);
     invert(ui.battery_fill, true);
+    ui.battery_bolt = lv_image_create(ui.root);
+    lv_image_set_src(ui.battery_bolt, &charging_icon);
+    lv_obj_set_pos(ui.battery_bolt, 372, 8);
+    hide(ui.battery_bolt, true);
     lv_obj_t *battery_terminal = box(ui.root, 390, 11, 4, 5, 0);
     invert(battery_terminal, true);
     box(ui.root, 0, 26, 400, 2, 1);
@@ -1434,6 +1460,7 @@ void desk_hud_ui_update(const desk_hud_snapshot_t *data)
     } else lv_label_set_text(ui.battery, "--");
     unsigned fill = (BATTERY_FILL_WIDTH * battery_pct + 50) / 100;
     lv_obj_set_width(ui.battery_fill, fill ? fill : 1);
+    hide(ui.battery_bolt, !data->device.battery_valid || !data->device.battery_charging);
     hide(ui.battery_fill, !data->device.battery_valid || battery_pct == 0);
     render_home();
     render_ai();

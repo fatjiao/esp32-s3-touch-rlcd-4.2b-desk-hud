@@ -82,6 +82,7 @@ static void update_environment(desk_hud_snapshot_t *state, bool sht_ready, bool 
     bsp_battery_info_t battery;
     state->device.battery_valid = battery_ready && bsp_battery_get_info(&battery) == ESP_OK &&
                                   battery.percent >= 0 && battery.percent <= 100;
+    state->device.battery_charging = state->device.battery_valid && battery.charging;
     if (state->device.battery_valid) {
         state->device.battery_pct = (uint8_t)battery.percent;
     }

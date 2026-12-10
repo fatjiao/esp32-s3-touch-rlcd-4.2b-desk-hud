@@ -102,18 +102,19 @@ esp_err_t bsp_button_get_pressed(bsp_button_id_t id, bool *pressed);
 i2c_master_bus_handle_t bsp_i2c_get_handle(void);
 
 /**************************************************************************************************
- * Battery voltage and estimated percentage (no charging-state detection)
+ * Battery voltage and estimated percentage
  **************************************************************************************************/
 typedef struct {
     int voltage_mv;  /* Averaged and smoothed battery-side millivolts. */
     int percent;     /* Voltage estimate 0..100; -1 when unavailable. */
+    bool charging; /* USB host or inferred charging. */
 } bsp_battery_info_t;
 
 /* Call init once at startup, before starting APPs. Samples every 500 ms;
  * first result after 10 good samples (~5 s), then 1/4 exponential smoothing.
  * get_info only copies a cache; safe for UI, no ADC access or blocking waits.
  * Returns INVALID_STATE before first result, TIMEOUT if >15 s old.
- * No reliable battery-presence or charging detection is provided. */
+ * Battery presence cannot be determined from this ADC. */
 esp_err_t bsp_battery_init(void);
 /* Borrow ADC1 after bsp_battery_init succeeds. The BSP owns the handle. */
 adc_oneshot_unit_handle_t bsp_battery_adc_handle(void);

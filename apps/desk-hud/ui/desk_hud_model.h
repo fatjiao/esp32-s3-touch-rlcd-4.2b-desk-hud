@@ -40,6 +40,7 @@ typedef struct {
 
 typedef struct {
     uint8_t battery_pct;
+    bool battery_charging;
     bool battery_valid, wifi_connected, wifi_valid;
 } desk_hud_device_t;
 
