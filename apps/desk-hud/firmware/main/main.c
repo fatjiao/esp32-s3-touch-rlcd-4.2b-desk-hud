@@ -104,21 +104,24 @@ static void update_bridge(desk_hud_snapshot_t *state)
     state->bridge_online = remote.online;
 }
 
-static void request_kline(const char *symbol)
+static void request_kline(const char *symbol, const char *interval)
 {
-    if (!desk_hud_network_request_kline(symbol)) {
-        desk_hud_ui_set_kline_error(symbol);
+    if (!desk_hud_network_request_kline(symbol, interval)) {
+        desk_hud_ui_set_kline_error(symbol, interval);
     }
 }
 
 static void update_kline(void)
 {
+    #ifdef ESP_PLATFORM
+    EXT_RAM_BSS_ATTR
+#endif
     static desk_hud_kline_t kline;
     if (desk_hud_network_read_kline(&kline)) {
         if (kline.count > 0) {
             desk_hud_ui_set_kline(&kline);
         } else {
-            desk_hud_ui_set_kline_error(kline.symbol);
+            desk_hud_ui_set_kline_error(kline.symbol, kline.interval);
         }
     }
 }

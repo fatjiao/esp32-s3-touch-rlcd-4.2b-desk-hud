@@ -11,8 +11,8 @@ from .remote import fetch_json, number
 
 
 TTL = 15
-MAX_CANDLES = 28
-MAX_BYTES = 2048
+MAX_CANDLES = 84
+MAX_BYTES = 6144
 SINA_URL = "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var/"
 YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/"
 YAHOO_SYMBOLS = {"NQ": "NQ=F", "ES": "ES=F", "BTC": "BTC=F", "GC": "GC=F", "HSI": "^HSI"}
@@ -134,8 +134,8 @@ def update_last_bar(result, last_minute, latest):
         last.update(h=max(last["h"], price), l=min(last["l"], price), c=price)
 
 
-def yahoo_bars(symbol):
-    url = YAHOO_URL + quote(YAHOO_SYMBOLS[symbol], safe="") + "?interval=5m&range=1d"
+def yahoo_bars(symbol, interval="5m"):
+    url = YAHOO_URL + quote(YAHOO_SYMBOLS[symbol], safe="") + ("?interval=1d&range=6mo" if interval == "1d" else "?interval=5m&range=1d")
     result = fetch_json(url)["chart"]["result"][0]
     prices = result["indicators"]["quote"][0]
     bars = {}
@@ -149,7 +149,44 @@ def yahoo_bars(symbol):
     return bars
 
 
-def fetch_bars(symbol, latest_quote):
+def daily_bars(symbol):
+    domestic = symbol not in YAHOO_SYMBOLS
+    path = (f"InnerFuturesNewService.getDailyKLine?symbol={symbol}0" if domestic else
+            f"GlobalFuturesNewService.getGlobalFuturesDailyKLine?symbol={symbol}")
+    rows = fetch_sina(path)
+    bars = {}
+    for row in rows:
+        try:
+            if isinstance(row, dict):
+                stamp = row.get("d") or row["date"]
+                values = [row[k] if k in row else row[name]
+                          for k, name in zip("ohlc", ("open", "high", "low", "close"))]
+            else:
+                stamp, *values = row[:5]
+            bars[local_datetime(stamp)] = candle(values)
+        except FEED_ERRORS:
+            continue
+    return bars
+
+
+def fetch_bars(symbol, latest_quote, interval="5m"):
+    if interval == "1d":
+        if symbol not in YAHOO_SYMBOLS:
+            return "sina", daily_bars(symbol)
+        try:
+            bars = daily_bars(symbol)
+            if len(bars) >= MAX_CANDLES:
+                return "sina", bars
+        except FEED_ERRORS:
+            bars = {}
+        try:
+            fallback = yahoo_bars(symbol, interval)
+            if fallback:
+                return "yahoo", fallback
+        except FEED_ERRORS:
+            if not bars:
+                raise
+        return "sina", bars
     if symbol not in YAHOO_SYMBOLS:
         return "sina", domestic_bars(symbol)
 
@@ -172,22 +209,22 @@ def fetch_bars(symbol, latest_quote):
 class KlineCache:
     """Serialize concurrent refreshes for one symbol and keep its last good chart."""
 
-    def __init__(self, symbol, latest_quote):
+    def __init__(self, symbol, latest_quote, interval="5m"):
         self.symbol = symbol
         self.latest_quote = latest_quote
         self.lock = threading.Lock()
         self.expires = 0
-        self.data = {"symbol": symbol, "interval": "5m", "source": "placeholder",
+        self.data = {"symbol": symbol, "interval": interval, "source": "placeholder",
                      "stale": True, "candles": []}
 
     def read(self, limit):
         with self.lock:
             if monotonic() >= self.expires:
                 try:
-                    source, bars = fetch_bars(self.symbol, self.latest_quote)
+                    source, bars = fetch_bars(self.symbol, self.latest_quote, self.data["interval"])
                     if not bars:
                         raise ValueError("no usable candles")
-                    candles = [{"t": stamp.strftime("%H:%M"), **bars[stamp]}
+                    candles = [{"t": stamp.strftime("%m-%d" if self.data["interval"] == "1d" else "%H:%M"), **bars[stamp]}
                                for stamp in sorted(bars)[-MAX_CANDLES:]]
                     self.data = {**self.data, "source": source, "stale": False, "candles": candles}
                 except FEED_ERRORS:

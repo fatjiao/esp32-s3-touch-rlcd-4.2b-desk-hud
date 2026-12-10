@@ -521,15 +521,17 @@
   }
   .mkt-detail {
     position: absolute;
-    inset: 28px 0 22px 0;
+    inset: 0;
     background: var(--paper);
-    padding: 8px 10px;
+    padding: 6px 8px 8px;
     display: none;
     flex-direction: column;
     justify-content: space-between;
     z-index: 10;
   }
-  .mkt-detail.open { display: flex; }
+  .mkt-detail.open { display: flex; z-index: 100; font-size: 12px; }
+  .mkt-detail .row { min-height: 30px; }
+  .mkt-chart { border-radius: 8px; touch-action: none; }
   .mkt-chart {
     position: relative;
     display: grid;
@@ -943,22 +945,18 @@
       <!-- Market Detail Overlay -->
       <div class="mkt-detail" id="mktDetail" role="dialog" aria-labelledby="mdSym">
         <div class="row">
-          <div>
-            <div class="bold" style="font-size:18px;" id="mdSym"></div>
-            <div class="bold" style="font-size:11px;" id="mdSource"></div>
-          </div>
-          <div style="text-align:right;">
-            <div class="bold mono" style="font-size:20px;" id="mdPrice"></div>
-            <div class="mkt-chg mono" id="mdChg"></div>
-          </div>
+          <strong id="mdSym"></strong><strong id="mdPrice"></strong><span id="mdChg"></span>
+          <button class="screen-button" id="mdFive">5分</button>
+          <button class="screen-button" id="mdDay">日线</button>
+          <button class="screen-button" id="mdClose">关闭</button>
         </div>
         <div class="mkt-chart">
-          <canvas id="mdCanvas" width="376" height="146" role="img" aria-label="5 分钟阴阳蜡烛图"></canvas>
+          <canvas id="mdCanvas" width="376" height="204" aria-label="行情蜡烛图"></canvas>
           <span class="mkt-chart-status" id="mdChartStatus" role="status"></span>
         </div>
-        <div class="row" style="font-size:11px;font-weight:700;">
-          <span class="mono" id="mdRange"></span>
-          <button type="button" class="box-inv clickable mkt-close" id="mdClose">关闭</button>
+        <div class="row"><span id="mdRange"></span><small id="mdSource"></small>
+          <button class="screen-button" id="mdOlder">◀</button><span id="mdWindow"></span>
+          <button class="screen-button" id="mdNewer">▶</button>
         </div>
       </div>
 
@@ -1400,7 +1398,7 @@ el("toggleUsagePeriod").addEventListener("click", () => {
 });
 
 // Market rows and on-demand 5-minute candles
-const KLINE_LIMIT = 28;
+const KLINE_LIMIT = 84;
 const FUTURES_NAMES = {
   NQ: "纳指期", ES: "标普期", BTC: "比特币期", GC: "纽约黄金",
   HSI: "恒指期", IF: "沪深300期", IM: "中证1000期"
@@ -1421,6 +1419,24 @@ const chartCanvas = el("mdCanvas");
 const chartContext = chartCanvas.getContext("2d");
 let detailSymbol = null;
 let klineRequest = null;
+let interval = "5m", viewport = 0, chartSeries = [], chartSource = "", chartStale = false;
+let detailQuote;
+function panChart(delta) {
+  viewport = Math.max(0, Math.min(chartSeries.length - 42, viewport + delta));
+  renderWindow();
+}
+function renderWindow() {
+  const candles = chartSeries.slice(viewport, viewport + 42);
+  put("mdWindow", candles.length ? `${viewport+1}-${viewport+candles.length}/${chartSeries.length}` : "");
+  paintCandles(candles, chartSource, chartStale);
+}
+function drawCandles(candles, source, stale = false) {
+  chartSeries = candles;
+  chartSource = source;
+  chartStale = stale;
+  viewport = Math.max(0, candles.length - 42);
+  renderWindow();
+}
 
 function renderMarketRows(quotes) {
   const bookPrice = value => value.toFixed(2).replace(/0$/, "");
@@ -1451,7 +1467,7 @@ function demoCandles(quote) {
   let previousClose = round(price - KLINE_LIMIT * drift);
   return Array.from({length: KLINE_LIMIT}, (_, i) => {
     const minutes = 12 * 60 + 40 + i * 5;
-    const t = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+    const t = interval === "1d" ? new Date(Date.now() - (KLINE_LIMIT-i-1)*86400000).toISOString().slice(5,10) : `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
     const remaining = KLINE_LIMIT - i - 1;
     const o = previousClose;
     const c = round(price + remaining * (Math.sin(i * 0.9) * variation / KLINE_LIMIT - drift));
@@ -1462,27 +1478,36 @@ function demoCandles(quote) {
   });
 }
 
-function drawCandles(candles, source, stale = false) {
+function paintCandles(candles, source, stale = false) {
   const {width, height} = chartCanvas;
   const ctx = chartContext;
   ctx.clearRect(0, 0, width, height);
   if (!candles.length) {
     put("mdSource", "");
     put("mdRange", "高 -- · 低 --");
-    put("mdChartStatus", "5min K线暂无数据");
+    put("mdChartStatus", "K线暂无数据");
     return;
   }
 
   const high = Math.max(...candles.map(candle => candle.h));
   const low = Math.min(...candles.map(candle => candle.l));
-  const y = price => high === low ? Math.floor(height / 2)
-    : 8 + Math.round((high - price) / (high - low) * (height - 17));
-  const step = (width - 16) / candles.length;
-  const halfBody = Math.min(4, Math.max(1, Math.floor((step - 4) / 2)));
-  const bodyWidth = halfBody * 2 + 1;
+  const y = price => high === low ? 92
+    : 8 + Math.round((high - price) / (high - low) * 168);
+  const halfBody = 2, bodyWidth = 5;
   ctx.fillStyle = getComputedStyle(mktDetail).color;
+  ctx.font = "12px monospace";
+  ctx.textAlign = "right";
+  [high, (high + low)/2, low].forEach((price, i) => {
+    const line = 8 + i * 84;
+    ctx.fillRect(1, line, 310, 1);
+    ctx.fillText(price.toFixed(2), width-2, line+4);
+  });
+  [0, Math.floor(candles.length/2), candles.length-1].forEach((index,i) => {
+    ctx.textAlign = ["left", "center", "right"][i];
+    ctx.fillText(candles[index].t, 2+i*154, 199);
+  });
   candles.forEach(({o, h, l, c}, index) => {
-    const x = 8 + Math.floor((index + 0.5) * step);
+    const x = 12 + index * 7;
     const top = Math.min(y(o), y(c));
     const bodyHeight = Math.abs(y(o) - y(c)) + 1;
     const left = x - halfBody;
@@ -1492,12 +1517,12 @@ function drawCandles(candles, source, stale = false) {
   });
   const timeRange = candles.length === 1 ? candles[0].t : `${candles[0].t}–${candles.at(-1).t}`;
   put("mdChartStatus", "");
-  put("mdSource", `${source} · ${timeRange}${stale ? " · 缓存" : ""}`);
+  put("mdSource", `${source}${stale ? " · 缓存" : ""}`);
   put("mdRange", `高 ${high.toFixed(2)} · 低 ${low.toFixed(2)}`);
 }
 
 function renderDetailQuote(quote) {
-  put("mdSym", `${quote.sym} · 5min K线`);
+  put("mdSym", quote.sym);
   put("mdPrice", quote.price);
   put("mdChg", quote.chg);
   el("mdChg").classList.toggle("up", quote.up);
@@ -1514,7 +1539,13 @@ function closeMarketDetail() {
   mktDetail.classList.remove("open");
 }
 
-async function openMarketDetail(quote) {
+async function openMarketDetail(quote, period = "5m") {
+  detailQuote = quote;
+  interval = period;
+  chartSeries = [];
+  put("mdWindow", "");
+  el("mdFive").setAttribute("aria-pressed", period === "5m");
+  el("mdDay").setAttribute("aria-pressed", period === "1d");
   cancelKlineRequest();
   detailSymbol = quote.sym;
   renderDetailQuote(quote);
@@ -1527,16 +1558,16 @@ async function openMarketDetail(quote) {
   chartContext.clearRect(0, 0, chartCanvas.width, chartCanvas.height);
   put("mdSource", "");
   put("mdRange", "高 -- · 低 --");
-  put("mdChartStatus", "加载 5min K线...");
+  put("mdChartStatus", "加载 K线...");
   const controller = new AbortController();
   klineRequest = controller;
   const timeout = setTimeout(() => controller.abort(), 12000);
-  const query = new URLSearchParams({symbol: quote.sym, interval: "5m", limit: KLINE_LIMIT});
+  const query = new URLSearchParams({symbol: quote.sym, interval, limit: KLINE_LIMIT});
   try {
     const response = await fetch(`/api/v1/kline?${query}`, {cache: "no-store", signal: controller.signal});
     if (!response.ok) throw new Error(`Kline HTTP ${response.status}`);
     const series = await response.json();
-    if (series.symbol !== quote.sym || series.interval !== "5m" || !Array.isArray(series.candles)) {
+    if (series.symbol !== quote.sym || series.interval !== interval || !Array.isArray(series.candles)) {
       throw new Error("Invalid candle series");
     }
     const candles = series.candles.filter(({t, o, h, l, c}) => typeof t === "string" &&
@@ -1544,12 +1575,25 @@ async function openMarketDetail(quote) {
     const source = series.source === "sina" ? "新浪" : series.source === "yahoo" ? "Yahoo" : "K线";
     if (klineRequest === controller) drawCandles(candles, source, series.stale);
   } catch {
-    if (klineRequest === controller) put("mdChartStatus", "5min K线获取失败");
+    if (klineRequest === controller) put("mdChartStatus", "K线获取失败");
   } finally {
     clearTimeout(timeout);
     if (klineRequest === controller) klineRequest = null;
   }
 }
+el("mdFive").onclick = () => openMarketDetail(detailQuote, "5m");
+el("mdDay").onclick = () => openMarketDetail(detailQuote, "1d");
+el("mdOlder").onclick = () => panChart(-14);
+el("mdNewer").onclick = () => panChart(14);
+let swipeX;
+chartCanvas.onpointerdown = event => {
+  swipeX = event.clientX;
+  chartCanvas.setPointerCapture(event.pointerId);
+};
+chartCanvas.onpointerup = event => {
+  const dx = event.clientX - swipeX;
+  if (Math.abs(dx) > 24) panChart(dx > 0 ? -14 : 14);
+};
 el("mdClose").addEventListener("click", closeMarketDetail);
 
 // External simulator controls

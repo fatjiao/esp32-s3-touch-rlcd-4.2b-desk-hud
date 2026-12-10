@@ -300,8 +300,17 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(sina.call_count, 2)
             self.assertEqual(yahoo.call_count, 2)
 
+    def test_daily_history(self):
+        from datetime import date, timedelta
+        rows = [[str(date(2026, 1, 1) + timedelta(days=i)), 10, 12, 9, 11] for i in range(90)]
+        with patch.object(kline, "urlopen", return_value=sina_jsonp(rows)):
+            chart = json.loads(self.get("/api/v1/kline?symbol=IF&interval=1d&limit=84"))
+        self.assertEqual(chart["interval"], "1d")
+        self.assertEqual(len(chart["candles"]), 84)
+        self.assertEqual(chart["candles"][0]["t"], "01-07")
+
     def test_kline_rejects_invalid_parameters(self):
-        for query in ["symbol=NVDA", "symbol=NQ&interval=1m", "symbol=NQ&limit=29",
+        for query in ["symbol=NVDA", "symbol=NQ&interval=1m", "symbol=NQ&limit=85",
                       "symbol=NQ&limit=0", "symbol=NQ&symbol=IF", "interval=5m"]:
             with self.subTest(query=query):
                 with self.assertRaises(HTTPError) as error:

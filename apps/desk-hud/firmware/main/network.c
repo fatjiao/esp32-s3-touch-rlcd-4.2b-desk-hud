@@ -21,7 +21,7 @@
 #include "sdkconfig.h"
 
 #define BRIDGE_BODY_CAPACITY 4096
-#define KLINE_BODY_CAPACITY 2048
+#define KLINE_BODY_CAPACITY 6144
 #define WIFI_RETRY_US 2000000LL
 #define WIFI_SCAN_TIMEOUT_US 8000000LL
 #define WIFI_NVS_NAMESPACE "desk_hud_wifi"
@@ -52,6 +52,7 @@ typedef struct {
 typedef struct {
     unsigned generation;
     char symbol[4];
+    char interval[4];
 } kline_request_t;
 
 typedef struct {
@@ -181,17 +182,20 @@ static int bridge_origin_length(void)
     return authority_length ? (int)(authority - base + authority_length) : 0;
 }
 
-static bool fetch_kline(const char *symbol, desk_hud_kline_t *out)
+static bool fetch_kline(const char *symbol, const char *interval, desk_hud_kline_t *out)
 {
+    #ifdef ESP_PLATFORM
+    EXT_RAM_BSS_ATTR
+#endif
     static char body[KLINE_BODY_CAPACITY];
     int origin_length = bridge_origin_length();
     if (!origin_length) return false;
     char url[sizeof(CONFIG_DESK_HUD_BRIDGE_URL) + 48];
-    int length = snprintf(url, sizeof(url), "%.*s/api/v1/kline?symbol=%s&interval=5m&limit=%d",
-                          origin_length, CONFIG_DESK_HUD_BRIDGE_URL, symbol, DESK_HUD_KLINE_MAX_CANDLES);
+    int length = snprintf(url, sizeof(url), "%.*s/api/v1/kline?symbol=%s&interval=%s&limit=%d",
+                          origin_length, CONFIG_DESK_HUD_BRIDGE_URL, symbol, interval, DESK_HUD_KLINE_MAX_CANDLES);
     return length > 0 && (size_t)length < sizeof(url) &&
            fetch_body(url, 12000, body, sizeof(body)) &&
-           desk_hud_bridge_parse_kline(body, symbol, out);
+           desk_hud_bridge_parse_kline(body, symbol, out) && strcmp(interval, out->interval) == 0;
 }
 
 static void url_encode(const char *value, char *out)
@@ -249,6 +253,9 @@ static void lyrics_task(void *arg)
 static void kline_task(void *arg)
 {
     (void)arg;
+    #ifdef ESP_PLATFORM
+    EXT_RAM_BSS_ATTR
+#endif
     static kline_result_t result;
     kline_request_t request;
 
@@ -257,8 +264,9 @@ static void kline_task(void *arg)
             continue;
         }
         result.generation = request.generation;
-        if (!atomic_load(&connected) || !fetch_kline(request.symbol, &result.data)) {
+        if (!atomic_load(&connected) || !fetch_kline(request.symbol, request.interval, &result.data)) {
             result.data = (desk_hud_kline_t){0};
+            strcpy(result.data.interval, request.interval);
             strcpy(result.data.symbol, request.symbol);
         }
         if (request.generation == atomic_load(&kline_generation)) {
@@ -570,8 +578,9 @@ bool desk_hud_network_read_bridge(desk_hud_bridge_data_t *out)
     return true;
 }
 
-bool desk_hud_network_request_kline(const char *symbol)
+bool desk_hud_network_request_kline(const char *symbol, const char *interval)
 {
+    if (!interval || (strcmp(interval, "5m") && strcmp(interval, "1d"))) return false;
     static const char *const supported[] = {"NQ", "ES", "BTC", "GC", "HSI", "IF", "IM"};
     if (!atomic_load(&network_ready)) {
         return false;
@@ -579,6 +588,7 @@ bool desk_hud_network_request_kline(const char *symbol)
     for (size_t i = 0; i < sizeof(supported) / sizeof(supported[0]); ++i) {
         if (strcmp(symbol, supported[i]) == 0) {
             kline_request_t request = {.generation = atomic_fetch_add(&kline_generation, 1) + 1};
+            strcpy(request.interval, interval);
             strcpy(request.symbol, supported[i]);
             return xQueueOverwrite(kline_requests, &request) == pdTRUE;
         }
@@ -593,6 +603,9 @@ bool desk_hud_network_kline_pending(void)
 
 bool desk_hud_network_read_kline(desk_hud_kline_t *out)
 {
+    #ifdef ESP_PLATFORM
+    EXT_RAM_BSS_ATTR
+#endif
     static kline_result_t result;
     if (!kline_results || xQueueReceive(kline_results, &result, 0) != pdTRUE ||
         result.generation != atomic_load(&kline_generation)) {

@@ -2,6 +2,7 @@
 
 #include <float.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cJSON.h"
@@ -215,13 +216,14 @@ bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out)
     return valid;
 }
 
-static bool read_candle(const cJSON *item, desk_hud_kline_candle_t *out)
+static bool read_candle(const cJSON *item, bool daily, desk_hud_kline_candle_t *out)
 {
     const char *time = cJSON_GetStringValue(FIELD(item, "t"));
-    if (!time || strlen(time) != 5 || time[2] != ':' ||
+    if (!time || strlen(time) != 5 || time[2] != (daily ? '-' : ':') ||
         time[0] < '0' || time[0] > '2' || time[1] < '0' || time[1] > '9' ||
         (time[0] == '2' && time[1] > '3') ||
         time[3] < '0' || time[3] > '5' || time[4] < '0' || time[4] > '9' ||
+        (daily && (atoi(time) < 1 || atoi(time) > 12 || atoi(time + 3) < 1 || atoi(time + 3) > 31)) ||
         !read_float(FIELD(item, "o"), &out->o) || !read_float(FIELD(item, "h"), &out->h) ||
         !read_float(FIELD(item, "l"), &out->l) || !read_float(FIELD(item, "c"), &out->c) ||
         out->l > out->o || out->l > out->c || out->h < out->o || out->h < out->c) {
@@ -240,7 +242,7 @@ bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_
     const cJSON *candles = FIELD(root, "candles");
     int length = cJSON_GetArraySize(candles);
     bool valid = response_symbol && strcmp(response_symbol, symbol) == 0 &&
-                 strlen(symbol) < sizeof(out->symbol) && interval && strcmp(interval, "5m") == 0 &&
+                 strlen(symbol) < sizeof(out->symbol) && interval && (!strcmp(interval, "5m") || !strcmp(interval, "1d")) &&
                  cJSON_IsBool(stale) && cJSON_IsArray(candles) &&
                  length > 0 && length <= DESK_HUD_KLINE_MAX_CANDLES;
 
@@ -248,7 +250,7 @@ bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_
     if (valid) {
         const cJSON *item = NULL;
         cJSON_ArrayForEach(item, candles) {
-            if (!read_candle(item, &out->candles[out->count])) {
+            if (!read_candle(item, !strcmp(interval, "1d"), &out->candles[out->count])) {
                 valid = false;
                 out->count = 0;
                 break;
@@ -256,6 +258,7 @@ bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_
             ++out->count;
         }
         TEXT(out, symbol, root);
+        TEXT(out, interval, root);
         out->stale = cJSON_IsTrue(stale);
     }
 

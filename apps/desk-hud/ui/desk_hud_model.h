@@ -7,7 +7,7 @@
 
 #define DESK_HUD_MARKET_MAX 8
 #define DESK_HUD_POINTS_MAX 20
-#define DESK_HUD_KLINE_MAX_CANDLES 28
+#define DESK_HUD_KLINE_MAX_CANDLES 84
 #define DESK_HUD_WEEK_DAYS 7
 #define DESK_HUD_WIFI_MAX_APS 8
 #define DESK_HUD_WIFI_SSID_BYTES 32
@@ -141,6 +141,7 @@ typedef struct {
     char symbol[8];
     bool stale;
     size_t count;
+    char interval[4];
     desk_hud_kline_candle_t candles[DESK_HUD_KLINE_MAX_CANDLES];
 } desk_hud_kline_t;
 

@@ -7,7 +7,7 @@ esp_err_t desk_hud_network_start(void);
 bool desk_hud_network_connected(void);
 bool desk_hud_network_take_time_sync(void);
 bool desk_hud_network_read_bridge(desk_hud_bridge_data_t *out);
-bool desk_hud_network_request_kline(const char *symbol);
+bool desk_hud_network_request_kline(const char *symbol, const char *interval);
 bool desk_hud_network_kline_pending(void);
 bool desk_hud_network_read_kline(desk_hud_kline_t *out);
 bool desk_hud_network_scan_wifi(void);

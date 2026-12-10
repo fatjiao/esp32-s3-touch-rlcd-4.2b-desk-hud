@@ -1,0 +1,8 @@
+desk_hud_ui.c 0 
+bridge.c 1 [01m[KC:/Users/jonyjiao/.gemini/antigravity/scratch/esp32-s3-touch-rlcd-4.2b/apps/desk-hud/firmware/main/bridge.c:[m[K In function '[01m[Kread_candle[m[K':
+[01m[KC:/Users/jonyjiao/.gemini/antigravity/scratch/esp32-s3-touch-rlcd-4.2b/apps/desk-hud/firmware/main/bridge.c:225:20:[m[K [01;31m[Kerror: [m[Kimplicit declaration of function '[01m[Katoi[m[K' [[01;31m[K-Wimplicit-function-declaration[m[K]
+  225 |         (daily && ([01;31m[Katoi[m[K(time) < 1 || atoi(time) > 12 || atoi(time + 3) < 1 || atoi(time + 3) > 31)) ||
+      |                    [01;31m[K^~~~[m[K
+
+network.c 0 
+main.c 0 

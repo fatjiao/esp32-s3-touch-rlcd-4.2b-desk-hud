@@ -23,8 +23,8 @@ LV_FONT_DECLARE(desk_hud_font_cn_14);
 
 #define PAGE_COUNT 7
 #define MUSIC_PAGE (PAGE_COUNT - 1)
-#define KLINE_PLOT_WIDTH 364
-#define KLINE_PLOT_HEIGHT 114
+#define KLINE_PLOT_WIDTH 316
+#define KLINE_PLOT_HEIGHT 184
 /* Indexed palette: transparent, white outline, black bolt, unused. */
 static const uint8_t charging_pixels[] = {
     0,0,0,0, 255,255,255,255, 0,0,0,255, 0,0,0,0,
@@ -108,7 +108,11 @@ static struct {
     lv_obj_t *prices[DESK_HUD_MARKET_MAX], *changes[DESK_HUD_MARKET_MAX];
     lv_obj_t *overlay, *detail_title, *detail_price, *detail_range, *detail_status;
     lv_obj_t *plot, *first_time, *last_time;
-    lv_obj_t *wicks[DESK_HUD_KLINE_MAX_CANDLES], *bodies[DESK_HUD_KLINE_MAX_CANDLES];
+    desk_hud_kline_t chart;
+    int start;
+    bool daily;
+    lv_obj_t *axis[3], *mid_time, *window, *period[2];
+    lv_obj_t *wicks[42], *bodies[42];
     lv_obj_t *pc_value[3], *pc_fill[3], *uptime;
     lv_obj_t *io_buttons[DESK_HUD_EXT_IO_COUNT][4], *io_readings[DESK_HUD_EXT_IO_COUNT];
     lv_obj_t *wifi_overlay, *wifi_list, *wifi_status, *wifi_entry, *wifi_ssid, *password, *keyboard;
@@ -552,15 +556,15 @@ static int candle_y(float price, float low, float high)
     return 2 + (int)((KLINE_PLOT_HEIGHT - 5) * fraction + 0.5);
 }
 
-void desk_hud_ui_set_kline(const desk_hud_kline_t *kline)
+static const char *chart_interval(void)
 {
-    if (!kline || !detail_shows(kline->symbol)) return;
-    size_t count = kline->count;
-    if (count == 0 || count > DESK_HUD_KLINE_MAX_CANDLES) {
-        desk_hud_ui_set_kline_error(kline->symbol);
-        return;
-    }
-    const desk_hud_kline_candle_t *candles = kline->candles;
+    return ui.daily ? "1d" : "5m";
+}
+
+static void draw_window(void)
+{
+    size_t count = ui.chart.count < 42 ? ui.chart.count : 42;
+    const desk_hud_kline_candle_t *candles = ui.chart.candles + ui.start;
     float low = candles[0].l, high = candles[0].h;
     for (size_t i = 1; i < count; i++) {
         if (candles[i].l < low) low = candles[i].l;
@@ -568,7 +572,7 @@ void desk_hud_ui_set_kline(const desk_hud_kline_t *kline)
     }
     for (size_t i = 0; i < count; i++) {
         const desk_hud_kline_candle_t *candle = &candles[i];
-        int x = (int)((2 * i + 1) * KLINE_PLOT_WIDTH / (2 * count));
+        int x = 12 + (int)i * 7;
         int wick_top = candle_y(candle->h, low, high);
         int wick_bottom = candle_y(candle->l, low, high);
         lv_obj_set_pos(ui.wicks[i], x, wick_top);
@@ -581,18 +585,20 @@ void desk_hud_ui_set_kline(const desk_hud_kline_t *kline)
             top = (top + bottom) / 2 - 1;
             bottom = top + 2;
         }
-        lv_obj_set_pos(ui.bodies[i], x - 3, top);
+        lv_obj_set_pos(ui.bodies[i], x - 2, top);
         lv_obj_set_height(ui.bodies[i], bottom - top + 1);
         invert(ui.bodies[i], !rising);
         hide(ui.wicks[i], false);
         hide(ui.bodies[i], false);
     }
-    for (size_t i = count; i < DESK_HUD_KLINE_MAX_CANDLES; i++) {
+    for (size_t i = count; i < 42; i++) {
         hide(ui.wicks[i], true);
         hide(ui.bodies[i], true);
     }
-    lv_label_set_text_fmt(ui.detail_title, "%s · 5min K线%s", ui.detail_symbol,
-                          kline->stale ? "   缓存" : "");
+    for (int i = 0; i < 3; i++)
+        lv_label_set_text_fmt(ui.axis[i], "%.2f", high - (high - low) * i / 2);
+    lv_label_set_text_fmt(ui.window, "%d-%d/%d", ui.start + 1, ui.start + (int)count, (int)ui.chart.count);
+    lv_label_set_text(ui.mid_time, candles[count / 2].t);
     lv_label_set_text(ui.first_time, candles[0].t);
     lv_label_set_text(ui.last_time, count > 1 ? candles[count - 1].t : "");
     lv_label_set_text_fmt(ui.detail_range, "高 %.2f   低 %.2f", high, low);
@@ -600,9 +606,34 @@ void desk_hud_ui_set_kline(const desk_hud_kline_t *kline)
     hide(ui.plot, false);
 }
 
-void desk_hud_ui_set_kline_error(const char *symbol)
+void desk_hud_ui_set_kline(const desk_hud_kline_t *chart)
 {
-    if (detail_shows(symbol)) show_detail_status("K线数据暂不可用");
+    if (!chart || !detail_shows(chart->symbol) || strcmp(chart->interval, chart_interval())) return;
+    if (!chart->count || chart->count > DESK_HUD_KLINE_MAX_CANDLES) {
+        desk_hud_ui_set_kline_error(chart->symbol, chart->interval);
+        return;
+    }
+    ui.chart = *chart;
+    ui.start = chart->count > 42 ? chart->count - 42 : 0;
+    draw_window();
+}
+
+static void pan_chart(lv_event_t *event)
+{
+    if (ui.chart.count <= 42) return;
+    bool older = !lv_event_get_user_data(event);
+    if (lv_event_get_code(event) == LV_EVENT_GESTURE) {
+        lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
+        if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
+        older = dir == LV_DIR_RIGHT;
+    }
+    ui.start = LV_CLAMP(0, ui.start + (older ? -14 : 14), (int)ui.chart.count - 42);
+    draw_window();
+}
+
+void desk_hud_ui_set_kline_error(const char *symbol, const char *interval)
+{
+    if (detail_shows(symbol) && !strcmp(interval, chart_interval())) show_detail_status("K线数据暂不可用");
 }
 
 static void format_book_price(char *text, size_t size, float value)
@@ -744,6 +775,30 @@ static void select_usage_view(lv_event_t *event)
     show_usage_view((uintptr_t)lv_event_get_user_data(event) != 0);
 }
 
+static void refresh_chart(void)
+{
+    ui.chart.count = 0;
+    lv_label_set_text(ui.window, "");
+    lv_label_set_text(ui.detail_title, ui.detail_symbol);
+    for (int i = 0; i < 2; i++) {
+        bool selected = i == (int)ui.daily;
+        invert(ui.period[i], selected);
+        lv_obj_set_style_text_color(lv_obj_get_child(ui.period[i], 0),
+                                    selected ? lv_color_white() : lv_color_black(), 0);
+    }
+    show_detail_status("加载 K线...");
+    if (ui.kline_callback) ui.kline_callback(ui.detail_symbol, chart_interval());
+    else desk_hud_ui_set_kline_error(ui.detail_symbol, chart_interval());
+}
+
+static void switch_chart(lv_event_t *event)
+{
+    bool daily = lv_event_get_user_data(event) != NULL;
+    if (daily == ui.daily) return;
+    ui.daily = daily;
+    refresh_chart();
+}
+
 static void open_quote(lv_event_t *event)
 {
     uintptr_t index = (uintptr_t)lv_event_get_user_data(event);
@@ -751,12 +806,12 @@ static void open_quote(lv_event_t *event)
     const char *symbol = ui.data.market[index].symbol;
     if (!symbol[0]) return;
     snprintf(ui.detail_symbol, sizeof(ui.detail_symbol), "%s", symbol);
+    lv_obj_move_foreground(ui.overlay);
     hide(ui.overlay, false);
-    lv_label_set_text_fmt(ui.detail_title, "%s · 5min K线", ui.detail_symbol);
+    ui.daily = false;
     render_detail_price();
-    show_detail_status("加载 5min K线...");
-    if (ui.kline_callback) ui.kline_callback(ui.detail_symbol);
-    else desk_hud_ui_set_kline_error(ui.detail_symbol);
+    refresh_chart();
+
 }
 
 static void close_quote(lv_event_t *event)
@@ -820,6 +875,7 @@ static void open_wifi(lv_event_t *event)
 {
     (void)event;
     render_wifi();
+    lv_obj_move_foreground(ui.wifi_overlay);
     hide(ui.wifi_overlay, false);
 }
 
@@ -1239,30 +1295,40 @@ static void build_market(lv_obj_t *tile)
     ui.overlay = box(ui.root, 0, 0, 400, 300, 0);
     lv_obj_set_style_text_font(ui.overlay, DESK_HUD_FONT_CN, 0);
     lv_obj_add_flag(ui.overlay, LV_OBJ_FLAG_CLICKABLE);
-    ui.detail_title = label(ui.overlay, 10, 9, 380, "");
-    ui.detail_price = label(ui.overlay, 10, 34, 380, "");
-    lv_obj_t *frame = box(ui.overlay, 10, 60, 380, 146, 2);
-    ui.plot = box(frame, 6, 4, KLINE_PLOT_WIDTH, 136, 0);
+    ui.detail_title = label(ui.overlay, 8, 13, 40, "");
+    ui.detail_price = label(ui.overlay, 48, 13, 178, "");
+    lv_obj_t *frame = box(ui.overlay, 8, 42, 384, 208, 2);
+    lv_obj_set_style_radius(frame, 8, 0);
+    ui.plot = box(frame, 2, 1, 376, 202, 0);
+    for (int i = 0; i < 3; i++) {
+        int y = 2 + i * 90;
+        invert(box(ui.plot, 0, y, 310, 1, 0), true);
+        ui.axis[i] = label(ui.plot, 312, LV_CLAMP(0, y - 7, 167), 64, "");
+        lv_obj_set_style_text_align(ui.axis[i], LV_TEXT_ALIGN_RIGHT, 0);
+    }
+    ui.mid_time = label(ui.plot, 130, 184, 64, "");
+    lv_obj_add_event_cb(ui.overlay, pan_chart, LV_EVENT_GESTURE, NULL);
     /* Draw all wicks first so the bodies cover the middle of each wick. */
-    for (size_t i = 0; i < DESK_HUD_KLINE_MAX_CANDLES; i++) {
+    for (size_t i = 0; i < 42; i++) {
         ui.wicks[i] = box(ui.plot, 0, 0, 1, 1, 0);
         invert(ui.wicks[i], true);
     }
-    for (size_t i = 0; i < DESK_HUD_KLINE_MAX_CANDLES; i++) {
-        ui.bodies[i] = box(ui.plot, 0, 0, 7, 3, 1);
+    for (size_t i = 0; i < 42; i++) {
+        ui.bodies[i] = box(ui.plot, 0, 0, 5, 3, 1);
     }
-    ui.first_time = label(ui.plot, 0, 117, 70, "");
-    ui.last_time = label(ui.plot, KLINE_PLOT_WIDTH - 70, 117, 70, "");
+    ui.first_time = label(ui.plot, 0, 184, 70, "");
+    ui.last_time = label(ui.plot, KLINE_PLOT_WIDTH - 70, 184, 70, "");
     lv_obj_set_style_text_align(ui.last_time, LV_TEXT_ALIGN_RIGHT, 0);
     ui.detail_status = label(frame, 6, 59, KLINE_PLOT_WIDTH, "");
     lv_obj_set_style_text_align(ui.detail_status, LV_TEXT_ALIGN_CENTER, 0);
-    ui.detail_range = label(ui.overlay, 10, 220, 266, "");
-    lv_obj_t *close = box(ui.overlay, 286, 210, 104, 32, 1);
-    invert(close, true);
-    lv_obj_t *caption = label(close, 9, 7, 88, "关闭");
-    lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(caption, lv_color_white(), 0);
-    click(close, close_quote, 0);
+    ui.detail_range = label(ui.overlay, 8, 265, 212, "");
+    ui.period[0] = action(ui.overlay, 230, 6, 48, 30, "5分", switch_chart, 0);
+    ui.period[1] = action(ui.overlay, 282, 6, 48, 30, "日线", switch_chart, 1);
+    action(ui.overlay, 334, 6, 58, 30, "关闭", close_quote, 0);
+    action(ui.overlay, 220, 256, 38, 36, LV_SYMBOL_LEFT, pan_chart, 0);
+    ui.window = label(ui.overlay, 260, 265, 90, "");
+    lv_obj_set_style_text_align(ui.window, LV_TEXT_ALIGN_CENTER, 0);
+    action(ui.overlay, 354, 256, 38, 36, LV_SYMBOL_RIGHT, pan_chart, 1);
     hide(ui.overlay, true);
 }
 
@@ -1491,6 +1557,8 @@ void desk_hud_ui_init(lv_obj_t *parent)
     invert(box(ui.root, 42, 0, 2, 300, 0), true);
     lv_obj_add_event_cb(ui.view, tile_changed, LV_EVENT_VALUE_CHANGED, NULL);
     build_wifi();
+    lv_obj_move_foreground(ui.overlay);
+    lv_obj_move_foreground(ui.wifi_overlay);
     desk_hud_ui_set_page(0);
     desk_hud_ui_update(&ui.data);
 }

@@ -13,7 +13,7 @@ extern "C" {
  * Call from the LVGL thread. The UI owns a copy of the latest snapshot. */
 typedef void (*desk_hud_ext_io_cb_t)(uint8_t gpio_num, desk_hud_io_mode_t mode, uint8_t pwm_duty_pct);
 /* Called on the LVGL thread. Queue the request and return without waiting on I/O. */
-typedef void (*desk_hud_kline_request_cb_t)(const char *symbol);
+typedef void (*desk_hud_kline_request_cb_t)(const char *symbol, const char *interval);
 typedef bool (*desk_hud_wifi_scan_cb_t)(void);
 typedef bool (*desk_hud_wifi_connect_cb_t)(const char *ssid, const char *password);
 typedef void (*desk_hud_music_command_cb_t)(desk_hud_music_command_t command);
@@ -21,7 +21,7 @@ typedef void (*desk_hud_music_command_cb_t)(desk_hud_music_command_t command);
 void desk_hud_ui_set_ext_io_cb(desk_hud_ext_io_cb_t callback);
 void desk_hud_ui_set_kline_request_cb(desk_hud_kline_request_cb_t callback);
 void desk_hud_ui_set_kline(const desk_hud_kline_t *kline);
-void desk_hud_ui_set_kline_error(const char *symbol);
+void desk_hud_ui_set_kline_error(const char *symbol, const char *interval);
 void desk_hud_ui_set_wifi_callbacks(desk_hud_wifi_scan_cb_t scan, desk_hud_wifi_connect_cb_t connect);
 void desk_hud_ui_set_wifi(const desk_hud_wifi_state_t *state);
 void desk_hud_ui_set_music_command_cb(desk_hud_music_command_cb_t callback);

@@ -40,7 +40,8 @@ class Bridge:
         self.watchlist = watchlist[:market.MAX_QUOTES]
         sina = [s for s in self.watchlist if s in market.SINA_SYMBOLS]
         self.sina = market.sina_cache(sina) if sina else None
-        self.klines = {s: kline.KlineCache(s, self.latest_sina_quote) for s in market.SINA_SYMBOLS}
+        self.klines = {(s, i): kline.KlineCache(s, self.latest_sina_quote, i)
+                       for s in market.SINA_SYMBOLS for i in ("5m", "1d")}
         self.yahoo = {s: market.quote_cache(s) for s in self.watchlist if s not in market.SINA_SYMBOLS}
         self.process = RemoteCache({"running": False}, lambda: {"running": ai_status.codex_running()}, 5)
         self.overrides = {}
@@ -148,12 +149,12 @@ def make_server(config):
                     interval, = query.get("interval", ["5m"])
                     raw_limit, = query.get("limit", [str(kline.MAX_CANDLES)])
                     limit = int(raw_limit)
-                    if symbol not in bridge.klines or interval != "5m" or not 1 <= limit <= kline.MAX_CANDLES:
+                    if (symbol, interval) not in bridge.klines or not 1 <= limit <= kline.MAX_CANDLES:
                         raise ValueError("unsupported chart parameters")
                 except ValueError:
                     self.respond(400, b'{"error":"expected a supported futures symbol, interval=5m and limit=1..28"}')
                     return
-                self.respond(200, encode_kline(bridge.klines[symbol].read(limit)))
+                self.respond(200, encode_kline(bridge.klines[symbol, interval].read(limit)))
             elif path == "/api/v1/lyrics":
                 try:
                     query = parse_qs(url.query, keep_blank_values=True, max_num_fields=12)
