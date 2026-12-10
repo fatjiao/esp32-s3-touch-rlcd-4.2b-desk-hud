@@ -1335,7 +1335,14 @@ static lv_indev_t *bsp_display_indev_init(lv_display_t *disp)
         .handle = tp,
     };
 
-    return lvgl_port_add_touch(&touch_cfg);
+    lv_indev_t *indev = lvgl_port_add_touch(&touch_cfg);
+    if (indev) {
+        lv_timer_t *timer = lv_indev_get_read_timer(indev);
+        if (timer) lv_timer_set_period(timer, 10);
+        lv_indev_set_gesture_min_velocity(indev, 2);
+        lv_indev_set_gesture_min_distance(indev, 24);
+    }
+    return indev;
 }
 
 lv_display_t *bsp_display_start(void)

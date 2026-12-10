@@ -41,14 +41,19 @@ static const char *const pages[] = {"首页", "AI状态", "用量", "行情", "�
 static const char *const tabs[] = {"1首页", "2AI", "3用量", "4行情", "5电脑", "6IO", "7音乐"};
 static const char *const weekdays[] = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
 
+#define HALFTONE_ROW_PAIR 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, \
+                          0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22
+#define HALFTONE_EIGHT_ROWS HALFTONE_ROW_PAIR, HALFTONE_ROW_PAIR, HALFTONE_ROW_PAIR, HALFTONE_ROW_PAIR
+
 static const uint8_t halftone_pixels[] = {
     0xff, 0xff, 0xff, 0xff,  /* BGRA palette entry 0: opaque white */
     0x00, 0x00, 0x00, 0xff,  /* BGRA palette entry 1: opaque black */
-    0x88, 0x22, 0x88, 0x22, 0x88, 0x22, 0x88, 0x22,  /* MSB first, 25% black */
+    HALFTONE_EIGHT_ROWS, HALFTONE_EIGHT_ROWS, HALFTONE_EIGHT_ROWS, HALFTONE_EIGHT_ROWS,
+    HALFTONE_EIGHT_ROWS, HALFTONE_EIGHT_ROWS, HALFTONE_EIGHT_ROWS, HALFTONE_EIGHT_ROWS,
 };
 
 static const lv_image_dsc_t halftone_image = {
-    .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_I1, .w = 8, .h = 8, .stride = 1},
+    .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_I1, .w = 64, .h = 64, .stride = 8},
     .data_size = sizeof(halftone_pixels),
     .data = halftone_pixels,
 };
@@ -102,6 +107,21 @@ static void invert(lv_obj_t *obj, bool inverted)
 {
     lv_obj_set_style_bg_color(obj, inverted ? lv_color_black() : lv_color_white(), 0);
     lv_obj_set_style_text_color(obj, inverted ? lv_color_white() : lv_color_black(), 0);
+}
+
+static void page_gesture(lv_event_t *event)
+{
+    (void)event;
+    if (!lv_obj_has_flag(ui.overlay, LV_OBJ_FLAG_HIDDEN) ||
+        !lv_obj_has_flag(ui.wifi_overlay, LV_OBJ_FLAG_HIDDEN)) return;
+
+    lv_indev_t *indev = lv_indev_active();
+    if (!indev) return;
+    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+    if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
+    lv_indev_wait_release(indev);
+    if (dir == LV_DIR_LEFT && ui.page + 1 < PAGE_COUNT) desk_hud_ui_set_page(ui.page + 1);
+    if (dir == LV_DIR_RIGHT && ui.page > 0) desk_hud_ui_set_page(ui.page - 1);
 }
 
 static void set_halftone(lv_obj_t *obj)
@@ -1357,6 +1377,8 @@ void desk_hud_ui_init(lv_obj_t *parent)
     box(ui.root, 0, 26, 400, 2, 1);
 
     ui.view = lv_tileview_create(ui.root);
+    lv_obj_remove_flag(ui.view, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(ui.view, page_gesture, LV_EVENT_GESTURE, NULL);
     lv_obj_set_pos(ui.view, 0, 28);
     lv_obj_set_size(ui.view, 400, 250);
     lv_obj_set_style_text_font(ui.view, DESK_HUD_FONT_CN, 0);
@@ -1375,6 +1397,7 @@ void desk_hud_ui_init(lv_obj_t *parent)
         lv_obj_set_style_border_width(ui.tiles[i], 0, 0);
         lv_obj_set_style_pad_all(ui.tiles[i], 0, 0);
         lv_obj_set_style_radius(ui.tiles[i], 0, 0);
+        lv_obj_add_flag(ui.tiles[i], LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_remove_flag(ui.tiles[i], LV_OBJ_FLAG_SCROLLABLE);
     }
     build_home(ui.tiles[0]);
