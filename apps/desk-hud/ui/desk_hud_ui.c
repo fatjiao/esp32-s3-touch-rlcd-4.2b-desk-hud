@@ -59,7 +59,7 @@ typedef struct {
     lv_obj_t *reset, *percent, *segments[QUOTA_SEGMENT_COUNT];
 } quota_window_t;
 
-static const char *const pages[] = {"首页", "AI状态", "用量", "行情", "电脑", "拓展IO", "音乐"};
+static const char *const pages[] = {"首页", "AI", "用量", "行情", "电脑", "IO", "音乐"};
 static const uint8_t nav_bits[7][60] = {
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x00, 0x03, 0xfc, 0x00, 0x03, 0xfc, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x3c, 0x03, 0xc0, 0x3c, 0x03, 0xc0, 0x0f, 0xff, 0x00, 0x0f, 0xff, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x0f, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0xff, 0x00, 0x0f, 0xff, 0x00, 0x3c, 0x03, 0xc0, 0x3c, 0x03, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0x03, 0xc0, 0x3c, 0x03, 0xc0, 0x3c, 0xf3, 0xc0, 0x3c, 0xf3, 0xc0, 0x0f, 0xff, 0x00, 0x0f, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
@@ -151,10 +151,10 @@ static void page_gesture(lv_event_t *event)
     lv_indev_t *indev = lv_indev_active();
     if (!indev) return;
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
+    if (dir != LV_DIR_TOP && dir != LV_DIR_BOTTOM) return;
     lv_indev_wait_release(indev);
-    if (dir == LV_DIR_LEFT && ui.page + 1 < PAGE_COUNT) desk_hud_ui_set_page(ui.page + 1);
-    if (dir == LV_DIR_RIGHT && ui.page > 0) desk_hud_ui_set_page(ui.page - 1);
+    if (dir == LV_DIR_TOP && ui.page + 1 < PAGE_COUNT) desk_hud_ui_set_page(ui.page + 1);
+    if (dir == LV_DIR_BOTTOM && ui.page > 0) desk_hud_ui_set_page(ui.page - 1);
 }
 
 static void set_halftone(lv_obj_t *obj)
@@ -334,7 +334,7 @@ static void render_ai(void)
     const desk_hud_ai_agent_t *agents[] = {&d->ai_status.codex, &d->ai_status.antigravity};
     unsigned lead = agents[1]->state == DESK_HUD_WAIT_INPUT ||
                     (!active(agents[0]->state) && agents[1]->state != DESK_HUD_IDLE);
-    const char *names[] = {"CODEX", "ANTIGRAVITY"};
+    const char *names[] = {"CODEX", "AGY"};
     for (unsigned i = 0; i < 2; i++) {
         const desk_hud_ai_agent_t *agent = agents[i];
         bool highlighted = active(agent->state);
@@ -1083,7 +1083,7 @@ static void build_home(lv_obj_t *tile)
     lv_obj_set_style_radius(market, 10, 0);
     home_label(ai, 8, 2, 166, font_cn, "AI 助手 ▸");
     home_label(market, 8, 2, 166, font_cn, "实时行情 ▸");
-    const char *names[] = {"Codex", "Antigravity"};
+    const char *names[] = {"Codex", "AGY"};
     for (unsigned i = 0; i < 2; i++) {
         const int y = 18 + 16 * (int)i;
         home_label(ai, 8, y, 81, font_cn, names[i]);
@@ -1401,13 +1401,13 @@ void desk_hud_ui_init(lv_obj_t *parent)
     ui.root = box(parent, 0, 0, 400, 300, 0);
     lv_obj_add_event_cb(ui.root, root_deleted, LV_EVENT_DELETE, NULL);
     lv_obj_set_style_text_font(ui.root, DESK_HUD_FONT_CN, 0);
-    lv_obj_t *tag_box = box(ui.root, 50, 3, 62, 20, 0);
+    lv_obj_t *tag_box = box(ui.root, 48, 3, 56, 20, 0);
     lv_obj_set_style_radius(tag_box, 4, 0);
     invert(tag_box, true);
-    ui.page_tag = label(tag_box, 2, 2, 58, "");
+    ui.page_tag = label(tag_box, 2, 2, 52, "");
     lv_obj_set_style_text_align(ui.page_tag, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(ui.page_tag, lv_color_white(), 0);
-    ui.pill = label(ui.root, 116, 3, 116, "");
+    ui.pill = label(ui.root, 108, 3, 132, "");
     lv_obj_set_style_radius(ui.pill, 4, 0);
     lv_obj_set_height(ui.pill, 20);
     lv_label_set_long_mode(ui.pill, LV_LABEL_LONG_CLIP);
@@ -1417,12 +1417,12 @@ void desk_hud_ui_init(lv_obj_t *parent)
     lv_obj_set_style_border_color(ui.pill, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(ui.pill, LV_OPA_COVER, 0);
     click(ui.pill, jump, 1);
-    ui.wifi = label(ui.root, 264, 5, 56, "");
+    ui.wifi = label(ui.root, 244, 5, 74, "");
     lv_obj_set_height(ui.wifi, 18);
     lv_label_set_long_mode(ui.wifi, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(ui.wifi, LV_TEXT_ALIGN_RIGHT, 0);
     click(ui.wifi, open_wifi, 0);
-    ui.battery = label(ui.root, 322, 5, 36, "");
+    ui.battery = label(ui.root, 320, 5, 38, "");
     lv_obj_set_height(ui.battery, 18);
     lv_label_set_long_mode(ui.battery, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(ui.battery, LV_TEXT_ALIGN_RIGHT, 0);
