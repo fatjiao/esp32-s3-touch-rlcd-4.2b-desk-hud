@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 import math
 import os
+import queue
 import shutil
 import subprocess
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,12 +60,13 @@ def _countdown(reset_at: int | float | None, now: float) -> str:
 
 def snapshot_windows(cached: dict) -> dict[str, int | str | None]:
     now = time.time()
-    return {
-        "h5_pct": cached.get("h5_pct"),
-        "week_pct": cached.get("week_pct"),
-        "h5_reset": _countdown(cached.get("h5_reset_at"), now),
-        "week_reset": _countdown(cached.get("week_reset_at"), now),
-    }
+    result = {}
+    for key in ("h5", "week"):
+        reset = cached.get(f"{key}_reset_at")
+        expired = reset is not None and now >= reset
+        result[f"{key}_pct"] = 100 if expired else cached.get(f"{key}_pct")
+        result[f"{key}_reset"] = "" if expired else _countdown(reset, now)
+    return result
 
 
 def parse_codex_quota(limits: dict) -> dict[str, int | float | None]:
@@ -72,8 +75,8 @@ def parse_codex_quota(limits: dict) -> dict[str, int | float | None]:
         window = limits.get(name)
         if not isinstance(window, dict):
             continue
-        minutes = _number(window.get("window_minutes"))
-        used = _number(window.get("used_percent"))
+        minutes = _number(window.get("window_minutes", window.get("windowDurationMins")))
+        used = _number(window.get("used_percent", window.get("usedPercent")))
         if minutes is None:
             continue
         if 0 < minutes <= 360:
@@ -84,7 +87,7 @@ def parse_codex_quota(limits: dict) -> dict[str, int | float | None]:
             continue
         if used is not None:
             result[f"{key}_pct"] = _percent(100 - used)
-        reset_at = _number(window.get("resets_at"))
+        reset_at = _number(window.get("resets_at", window.get("resetsAt")))
         if reset_at is not None:
             result[f"{key}_reset_at"] = reset_at
     return result
@@ -114,7 +117,91 @@ def _latest_codex_limits(path: Path) -> dict:
     return {}
 
 
+def _codex_cli() -> str | None:
+    configured = os.environ.get("CODEX_CLI")
+    if configured and Path(configured).is_file():
+        return configured
+    executable = shutil.which("codex")
+    if executable or os.name != "nt":
+        return executable
+    home = Path.home()
+    extensions = home / ".vscode" / "extensions"
+    candidates = extensions.glob("openai.chatgpt-*/bin/windows-x86_64/codex.exe")
+    newest = max((p for p in candidates if p.is_file()),
+                 key=lambda p: p.stat().st_mtime_ns, default=None)
+    installed = newest or home / ".codex" / "bin" / "codex.exe"
+    return str(installed) if installed.is_file() else None
+
+
+def collect_codex_quota_rpc(executable: str | None = None) -> dict | None:
+    try:
+        executable = executable or _codex_cli()
+        if not executable:
+            return None
+        with subprocess.Popen(
+            [executable, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ) as process:
+            replies = queue.Queue()
+
+            def read_replies():
+                try:
+                    for line in process.stdout:
+                        try:
+                            reply = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(reply, dict) and reply.get("id") in (1, 2):
+                            replies.put(reply)
+                finally:
+                    replies.put({})
+
+            reader = threading.Thread(target=read_replies, daemon=True)
+            reader.start()
+            deadline = time.monotonic() + 8
+
+            def receive():
+                return replies.get(timeout=max(0, deadline - time.monotonic()))
+
+            def send(method, params, **fields):
+                message = dict(jsonrpc="2.0", method=method, params=params, **fields)
+                process.stdin.write(json.dumps(message) + "\n")
+                process.stdin.flush()
+
+            try:
+                send("initialize", {"clientInfo": {"name": "desk-hud", "version": "1.0"}}, id=1)
+                if "result" not in receive():
+                    return None
+                send("initialized", {})
+                send("account/rateLimits/read", {}, id=2)
+                reply = receive()
+                if reply.get("id") != 2:
+                    return None
+                result = reply["result"]
+                limits = result.get("rateLimits")
+                if limits is None:
+                    limits = result["rateLimitsByLimitId"]["codex"]
+                quota = parse_codex_quota(limits)
+                if quota["h5_pct"] is not None or quota["week_pct"] is not None:
+                    return quota
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                reader.join(timeout=1)
+    except Exception:
+        return None
+    return None
+
+
 def collect_codex_quota(sessions_dir: Path) -> dict[str, int | float | None] | None:
+    live = collect_codex_quota_rpc()
+    if live and (live.get("h5_pct") is not None or live.get("week_pct") is not None):
+        return live
     try:
         sessions = sorted(sessions_dir.rglob("*.jsonl"),
                           key=lambda path: path.stat().st_mtime_ns, reverse=True)

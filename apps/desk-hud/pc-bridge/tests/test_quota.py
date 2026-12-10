@@ -33,6 +33,26 @@ def quota_windows(h5_pct=None, week_pct=None, h5_reset_at=None, week_reset_at=No
 
 
 class CodexQuotaTests(unittest.TestCase):
+    def setUp(self):
+        self.rpc = self.enter_rpc_patch()
+
+    def enter_rpc_patch(self):
+        rpc = patch.object(quota, "collect_codex_quota_rpc", return_value=None)
+        self.addCleanup(rpc.stop)
+        return rpc.start()
+
+    def test_rpc_precedes_session_scan(self):
+        self.rpc.return_value = quota_windows(week_pct=0)
+        with patch.object(Path, "rglob") as scan:
+            self.assertEqual(quota.collect_codex_quota(Path(".")), quota_windows(week_pct=0))
+            scan.assert_not_called()
+
+    def test_camel_case_weekly_primary(self):
+        self.assertEqual(quota.parse_codex_quota({
+            "primary": {"windowDurationMins": 10080, "usedPercent": 0, "resetsAt": 1797501675},
+            "secondary": None,
+        }), quota_windows(week_pct=100, week_reset_at=1797501675))
+
     def test_latest_rate_limits_in_most_recent_rollout(self):
         with tempfile.TemporaryDirectory() as directory:
             sessions = Path(directory)
@@ -132,7 +152,13 @@ class CodexQuotaTests(unittest.TestCase):
                 h5_pct=87, week_pct=92, h5_reset="4h30m", week_reset="4d17h",
             ))
             clock.return_value += 16200
-            self.assertEqual(quota.snapshot_windows(windows)["h5_reset"], "0m")
+            self.assertEqual(quota.snapshot_windows(windows), dict(
+                h5_pct=100, week_pct=92, h5_reset="", week_reset="4d12h",
+            ))
+            clock.return_value = now + 406801
+            self.assertEqual(quota.snapshot_windows(windows), dict(
+                h5_pct=100, week_pct=100, h5_reset="", week_reset="",
+            ))
 
 
 class AntigravityQuotaTests(unittest.TestCase):
