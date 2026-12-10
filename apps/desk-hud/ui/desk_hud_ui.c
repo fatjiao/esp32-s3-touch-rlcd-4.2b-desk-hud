@@ -622,9 +622,29 @@ static void pan_chart(lv_event_t *event)
 {
     if (ui.chart.count <= 42) return;
     bool older = !lv_event_get_user_data(event);
-    if (lv_event_get_code(event) == LV_EVENT_GESTURE) {
+    static lv_point_t origin;
+    static bool drag_pending;
+    lv_event_code_t code = lv_event_get_code(event);
+    if (code == LV_EVENT_PRESSED) {
+        lv_indev_get_point(lv_indev_active(), &origin);
+        drag_pending = true;
+        return;
+    }
+    if (code == LV_EVENT_RELEASED) {
+        if (!drag_pending) return;
+        drag_pending = false;
+        lv_point_t end;
+        lv_indev_get_point(lv_indev_active(), &end);
+        int dx = end.x - origin.x;
+        int dy = end.y - origin.y;
+        if (LV_ABS(dx) < 24 || LV_ABS(dx) <= LV_ABS(dy)) return;
+        older = dx > 0;
+    }
+    if (code == LV_EVENT_GESTURE) {
         lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
         if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
+        drag_pending = false;
+        lv_indev_wait_release(lv_indev_active());
         older = dir == LV_DIR_RIGHT;
     }
     ui.start = LV_CLAMP(0, ui.start + (older ? -14 : 14), (int)ui.chart.count - 42);
@@ -1295,6 +1315,7 @@ static void build_market(lv_obj_t *tile)
     ui.overlay = box(ui.root, 0, 0, 400, 300, 0);
     lv_obj_set_style_text_font(ui.overlay, DESK_HUD_FONT_CN, 0);
     lv_obj_add_flag(ui.overlay, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(ui.overlay, LV_OBJ_FLAG_GESTURE_BUBBLE);
     ui.detail_title = label(ui.overlay, 8, 13, 40, "");
     ui.detail_price = label(ui.overlay, 48, 13, 178, "");
     lv_obj_t *frame = box(ui.overlay, 8, 42, 384, 208, 2);
@@ -1307,6 +1328,8 @@ static void build_market(lv_obj_t *tile)
         lv_obj_set_style_text_align(ui.axis[i], LV_TEXT_ALIGN_RIGHT, 0);
     }
     ui.mid_time = label(ui.plot, 130, 184, 64, "");
+    lv_obj_add_event_cb(ui.overlay, pan_chart, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(ui.overlay, pan_chart, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(ui.overlay, pan_chart, LV_EVENT_GESTURE, NULL);
     /* Draw all wicks first so the bodies cover the middle of each wick. */
     for (size_t i = 0; i < 42; i++) {
@@ -1325,10 +1348,10 @@ static void build_market(lv_obj_t *tile)
     ui.period[0] = action(ui.overlay, 230, 6, 48, 30, "5分", switch_chart, 0);
     ui.period[1] = action(ui.overlay, 282, 6, 48, 30, "日线", switch_chart, 1);
     action(ui.overlay, 334, 6, 58, 30, "关闭", close_quote, 0);
-    action(ui.overlay, 220, 256, 38, 36, LV_SYMBOL_LEFT, pan_chart, 0);
+    action(ui.overlay, 220, 256, 38, 36, "<", pan_chart, 0);
     ui.window = label(ui.overlay, 260, 265, 90, "");
     lv_obj_set_style_text_align(ui.window, LV_TEXT_ALIGN_CENTER, 0);
-    action(ui.overlay, 354, 256, 38, 36, LV_SYMBOL_RIGHT, pan_chart, 1);
+    action(ui.overlay, 354, 256, 38, 36, ">", pan_chart, 1);
     hide(ui.overlay, true);
 }
 
@@ -1505,6 +1528,7 @@ void desk_hud_ui_init(lv_obj_t *parent)
     box(ui.root, 44, 25, 356, 1, 1);
 
     ui.view = lv_tileview_create(ui.root);
+    lv_obj_set_style_anim_duration(ui.view, 180, 0);
     lv_obj_remove_flag(ui.view, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(ui.view, page_gesture, LV_EVENT_GESTURE, NULL);
     lv_obj_set_pos(ui.view, 44, 26);
@@ -1517,8 +1541,8 @@ void desk_hud_ui_init(lv_obj_t *parent)
     lv_obj_set_style_radius(ui.view, 0, 0);
     lv_obj_set_scrollbar_mode(ui.view, LV_SCROLLBAR_MODE_OFF);
     for (unsigned i = 0; i < PAGE_COUNT; i++) {
-        lv_dir_t dirs = i == 0 ? LV_DIR_RIGHT : i == PAGE_COUNT - 1 ? LV_DIR_LEFT : LV_DIR_HOR;
-        ui.tiles[i] = lv_tileview_add_tile(ui.view, i, 0, dirs);
+        lv_dir_t dirs = i == 0 ? LV_DIR_BOTTOM : i == PAGE_COUNT - 1 ? LV_DIR_TOP : LV_DIR_VER;
+        ui.tiles[i] = lv_tileview_add_tile(ui.view, 0, i, dirs);
         lv_obj_set_style_text_font(ui.tiles[i], DESK_HUD_FONT_CN, 0);
         lv_obj_set_style_bg_color(ui.tiles[i], lv_color_white(), 0);
         lv_obj_set_style_bg_opa(ui.tiles[i], LV_OPA_COVER, 0);
@@ -1589,7 +1613,7 @@ void desk_hud_ui_set_page(uint8_t page)
 {
     if (!ui.root || page >= PAGE_COUNT) return;
     lv_obj_update_layout(ui.view);
-    lv_tileview_set_tile_by_index(ui.view, page, 0, LV_ANIM_OFF);
+    lv_tileview_set_tile_by_index(ui.view, 0, page, LV_ANIM_ON);
     page_marker(page);
 }
 
