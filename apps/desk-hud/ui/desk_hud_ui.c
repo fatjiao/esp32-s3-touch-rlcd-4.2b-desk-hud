@@ -1,5 +1,6 @@
 /* 在 ST7305 单色屏上组织 LVGL 页面，处理行情拖动、配网和媒体控制。 */
 #include "desk_hud_ui.h"
+#include "desk_hud_font_clock.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -15,11 +16,7 @@ LV_FONT_DECLARE(desk_hud_font_cn_14);
 #endif
 
 #ifndef DESK_HUD_FONT_CLOCK
-#if LV_FONT_MONTSERRAT_48
-#define DESK_HUD_FONT_CLOCK (&lv_font_montserrat_48)
-#else
-#define DESK_HUD_FONT_CLOCK DESK_HUD_FONT_CN
-#endif
+#define DESK_HUD_FONT_CLOCK (&desk_hud_font_clock_52)
 #endif
 
 #define PAGE_COUNT 7
@@ -50,17 +47,17 @@ static const lv_image_dsc_t charging_icon = {
 
 static const uint8_t wifi_signal_pixels[] = {
     0,0,0,0, 0,0,0,255, 0,0,0,0, 0,0,0,0,
-    0x00, 0x05, 0x55, 0x50, 0x00,
     0x00, 0x55, 0x55, 0x55, 0x00,
-    0x05, 0x50, 0x00, 0x05, 0x50,
+    0x05, 0x54, 0x00, 0x15, 0x50,
     0x15, 0x00, 0x00, 0x00, 0x54,
-    0x50, 0x00, 0x55, 0x50, 0x05,
-    0x00, 0x05, 0x55, 0x55, 0x50,
-    0x00, 0x15, 0x00, 0x00, 0x54,
-    0x00, 0x14, 0x00, 0x00, 0x14,
-    0x00, 0x00, 0x55, 0x00, 0x00,
+    0x54, 0x01, 0x55, 0x40, 0x15,
+    0x10, 0x15, 0x55, 0x54, 0x04,
+    0x00, 0x55, 0x00, 0x55, 0x00,
+    0x01, 0x50, 0x00, 0x05, 0x40,
+    0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x55, 0x40, 0x00,
     0x00, 0x05, 0x55, 0x50, 0x00,
-    0x00, 0x05, 0x00, 0x50, 0x00,
+    0x00, 0x01, 0x00, 0x40, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x14, 0x00, 0x00,
     0x00, 0x00, 0x14, 0x00, 0x00,
@@ -1209,12 +1206,14 @@ static void build_home(lv_obj_t *tile)
     ui.weekday = home_label(weekday, 0, (24 - font_cn->line_height) / 2, 48, font_cn, "");
     lv_obj_set_style_text_align(ui.weekday, LV_TEXT_ALIGN_CENTER, 0);
 
-    const int baseline = 97;
-    ui.clock = home_label(clock, 4, baseline - font_clock->line_height + font_clock->base_line,
-                          150, font_clock, "");
-    lv_obj_set_style_text_align(ui.clock, LV_TEXT_ALIGN_RIGHT, 0);
-    ui.seconds = home_label(clock, 154, baseline - font_20->line_height + font_20->base_line,
-                            46, font_20, "");
+    lv_obj_t *time_row = box(clock, 0, 54, 198, 64, 0);
+    lv_obj_set_style_bg_opa(time_row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_color(time_row, lv_color_white(), 0);
+    lv_obj_set_flex_flow(time_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(time_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(time_row, 2, 0);
+    ui.clock = home_label(time_row, 0, 0, LV_SIZE_CONTENT, font_clock, "");
+    ui.seconds = home_label(time_row, 0, 0, LV_SIZE_CONTENT, &desk_hud_font_clock_22, "");
     box(clock, 8, 138, 182, 1, 0);
     ui.home_system = home_label(clock, 8, 152, 182, font_cn, "");
 
