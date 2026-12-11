@@ -89,6 +89,28 @@ static const lv_image_dsc_t wifi_alert_icon = {
     .data_size = sizeof(wifi_alert_pixels), .data = wifi_alert_pixels,
 };
 
+static const uint8_t bt_signal_pixels[] = {
+    0,0,0,0, 0,0,0,255, 0,0,0,0, 0,0,0,0,
+    0x00, 0x14, 0x00,
+    0x00, 0x15, 0x00,
+    0x00, 0x11, 0x40,
+    0x14, 0x10, 0x50,
+    0x05, 0x10, 0x50,
+    0x01, 0x51, 0x40,
+    0x00, 0x55, 0x00,
+    0x00, 0x55, 0x00,
+    0x01, 0x51, 0x40,
+    0x05, 0x10, 0x50,
+    0x14, 0x10, 0x50,
+    0x00, 0x11, 0x40,
+    0x00, 0x15, 0x00,
+    0x00, 0x14, 0x00,
+};
+static const lv_image_dsc_t bt_signal_icon = {
+    .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_I2, .w = 12, .h = 14, .stride = 3 },
+    .data_size = sizeof(bt_signal_pixels), .data = bt_signal_pixels,
+};
+
 #define BATTERY_FILL_WIDTH 22
 #define QUOTA_SEGMENT_COUNT 10
 #define USAGE_SHARE_WIDTH 144
@@ -133,7 +155,7 @@ static const lv_image_dsc_t halftone_image = {
 };
 
 static struct {
-    lv_obj_t *root, *view, *tiles[PAGE_COUNT], *nav[PAGE_COUNT], *page_tag, *pill, *wifi, *wifi_alert;
+    lv_obj_t *root, *view, *tiles[PAGE_COUNT], *nav[PAGE_COUNT], *page_tag, *pill, *bt, *bt_alert, *wifi, *wifi_alert;
     lv_obj_t *battery, *battery_fill, *battery_bolt;
     lv_obj_t *clock, *seconds, *date, *weekday, *home_system;
     lv_obj_t *outdoor_title, *outdoor_temp, *outdoor_condition, *outdoor_cache;
@@ -173,7 +195,7 @@ static struct {
     desk_hud_snapshot_t data;
     desk_hud_wifi_state_t wifi_data;
     desk_hud_wifi_ap_t wifi_selected;
-    desk_hud_music_state_t music;
+    desk_hud_music_state_t music_data;
     char detail_symbol[13];
     uint8_t page;
     bool month, lyrics_loading;
@@ -549,8 +571,9 @@ static void format_music_time(char *text, size_t size, int64_t milliseconds)
 /* 更新媒体页面控件。 */
 static void render_music(void)
 {
-    const desk_hud_music_state_t *music = &ui.music;
+    const desk_hud_music_state_t *music = &ui.music_data;
     bool connected = music->connected;
+    hide(ui.bt_alert, ui.music_data.connected);
     bool playing = connected && music->playing;
     int64_t elapsed = connected && music->elapsed_ms > 0 ? music->elapsed_ms : 0;
     int64_t duration = connected && music->duration_ms > 0 ? music->duration_ms : 0;
@@ -1498,7 +1521,7 @@ static void build_io(lv_obj_t *tile)
 
 static void music_command(lv_event_t *event)
 {
-    if (ui.music_callback && ui.music.connected) {
+    if (ui.music_callback && ui.music_data.connected) {
         ui.music_callback((desk_hud_music_command_t)(uintptr_t)lv_event_get_user_data(event));
     }
 }
@@ -1612,6 +1635,17 @@ void desk_hud_ui_init(lv_obj_t *parent)
     lv_obj_set_style_border_color(ui.pill, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(ui.pill, LV_OPA_COVER, 0);
     click(ui.pill, jump, 1);
+    ui.bt = box(ui.root, 248, 2, 28, 22, 0);
+    lv_obj_set_style_bg_opa(ui.bt, LV_OPA_TRANSP, 0);
+    lv_obj_t *bt_signal = lv_image_create(ui.bt);
+    lv_image_set_src(bt_signal, &bt_signal_icon);
+    lv_obj_set_pos(bt_signal, 4, 4);
+    lv_obj_remove_flag(bt_signal, LV_OBJ_FLAG_CLICKABLE);
+    ui.bt_alert = lv_image_create(ui.bt);
+    lv_image_set_src(ui.bt_alert, &wifi_alert_icon);
+    lv_obj_set_pos(ui.bt_alert, 18, 4);
+    lv_obj_remove_flag(ui.bt_alert, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
+    click(ui.bt, jump, MUSIC_PAGE);
     ui.wifi = box(ui.root, 280, 2, 38, 22, 0);
     lv_obj_set_style_bg_opa(ui.wifi, LV_OPA_TRANSP, 0);
     lv_obj_t *wifi_signal = lv_image_create(ui.wifi);
@@ -1704,6 +1738,7 @@ void desk_hud_ui_update(const desk_hud_snapshot_t *data)
     if (!ui.root || !data) return;
     if (data != &ui.data) ui.data = *data;
     hide(ui.wifi_alert, data->device.wifi_valid && data->device.wifi_connected);
+    hide(ui.bt_alert, ui.music_data.connected);
     unsigned battery_pct = data->device.battery_pct <= 100 ? data->device.battery_pct : 100;
     if (data->device.battery_valid) {
         lv_label_set_text_fmt(ui.battery, "%u%%", battery_pct);
@@ -1782,11 +1817,11 @@ void desk_hud_ui_set_music(const desk_hud_music_state_t *state, const desk_hud_l
     if (!ui.root || !state) return;
     if (lyrics && lyrics->count && lyrics->count <= DESK_HUD_LYRICS_MAX_LINES) {
         music_lyrics = *lyrics;
-    } else if (lyrics || strcmp(ui.music.title, state->title) != 0 ||
-               strcmp(ui.music.artist, state->artist) != 0 || !state->connected) {
+    } else if (lyrics || strcmp(ui.music_data.title, state->title) != 0 ||
+               strcmp(ui.music_data.artist, state->artist) != 0 || !state->connected) {
         music_lyrics.count = 0;
     }
-    ui.music = *state;
+    ui.music_data = *state;
     ui.lyrics_loading = loading;
     if (ui.page == MUSIC_PAGE) render_music();
 }

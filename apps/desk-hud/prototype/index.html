@@ -713,8 +713,8 @@
   .status-bar,.pages-viewport {margin-left:44px;width:356px}
   .status-bar {height:26px;padding:0 6px;border-bottom:1px solid;position:relative}
   .sb-left {gap:4px}.sb-page,.sb-ai-pill {border-radius:4px;height:20px;width:62px;text-align:center;overflow:hidden}
-  .sb-ai-pill {width:116px}.sb-right {position:absolute;left:220px;gap:2px}
-  #sbWifi {width:56px;height:22px;display:inline-flex;align-items:center;justify-content:center;gap:2px;padding:0}#sbWifi .wifi-alert {width:5px;font:bold 16px/1 sans-serif}#sbWifi .wifi-alert[hidden] {display:block;visibility:hidden}#sbBat {width:36px;text-align:right}
+  .sb-ai-pill {width:116px}.sb-right {position:absolute;left:248px;gap:4px}
+  #sbBt {width:28px}#sbWifi {width:38px}#sbBt, #sbWifi {height:22px;display:inline-flex;align-items:center;justify-content:center;gap:2px;padding:0}.sb-right .wifi-alert {width:5px;font:bold 16px/1 sans-serif}.sb-right .wifi-alert[hidden] {display:block;visibility:hidden}#sbBat {width:36px;text-align:right}
   .sb-battery-case {width:28px;height:13px}
   .pages-viewport,.pages-track,.page {height:274px}.pages-track {transition:none}.page {width:356px;padding:8px;gap:8px}
   .nav-bar {position:absolute;top:0;left:0;width:44px;height:300px;border:0;border-right:2px solid;padding:3px 0}
@@ -752,6 +752,7 @@
           <span class="sb-ai-pill alert" id="sbAiPill" title="点按直达 AI 状态页">● CODEX 运行中</span>
         </div>
         <div class="sb-right mono">
+          <button type="button" class="screen-button" id="sbBt" aria-label="蓝牙未连接，打开音乐页"><svg aria-hidden="true" width="12" height="14" viewBox="0 0 12 14" fill="currentColor"><path d="M5 0h2v1h-2zM5 1h3v1h-3zM5 2h1v1h-1zM7 2h2v1h-2zM1 3h2v1h-2zM5 3h1v1h-1zM8 3h2v1h-2zM2 4h2v1h-2zM5 4h1v1h-1zM8 4h2v1h-2zM3 5h3v1h-3zM7 5h2v1h-2zM4 6h4v1h-4zM4 7h4v1h-4zM3 8h3v1h-3zM7 8h2v1h-2zM2 9h2v1h-2zM5 9h1v1h-1zM8 9h2v1h-2zM1 10h2v1h-2zM5 10h1v1h-1zM8 10h2v1h-2zM5 11h1v1h-1zM7 11h2v1h-2zM5 12h3v1h-3zM5 13h2v1h-2z"/></svg><span class="wifi-alert" aria-hidden="true">!</span></button>
           <button type="button" class="screen-button" id="sbWifi" aria-controls="wifiDialog" aria-expanded="false" aria-label="Wi-Fi 已连接，打开配网"><svg aria-hidden="true" width="20" height="14" viewBox="0 0 20 14" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 5 Q10 -3 19 5 M4 8 Q10 2 16 8 M7 10.5 Q10 7 13 10.5"/><circle cx="10" cy="13" r="1" fill="currentColor" stroke="none"/></svg><span class="wifi-alert" aria-hidden="true" hidden>!</span></button>
           <span class="sb-battery">
             <span id="sbBat">--</span>
@@ -1165,6 +1166,7 @@ function closeWifiDialog(restoreFocus = false) {
   if (restoreFocus) el("sbWifi").focus();
 }
 
+el("sbBt").addEventListener("click", () => goPage(6));
 el("sbWifi").addEventListener("click", () => {
   if (!wifiDialog.hidden) {
     closeWifiDialog(true);
@@ -1738,7 +1740,11 @@ function formatMusicTime(milliseconds) {
   return `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`;
 }
 
+let btConnected = false;
 function renderMusic() {
+  el("sbBt").querySelector(".wifi-alert").hidden = btConnected;
+  el("sbBt").setAttribute("aria-label", btConnected ? "蓝牙已连接，打开音乐页" : "蓝牙未连接，打开音乐页");
+  put("musicBle", btConnected ? "已连" : "待配");
   const elapsed = Math.min(musicElapsed(), musicDuration);
   const playing = musicStarted !== null;
   const index = musicLines.findLastIndex(line => line.ms <= elapsed);
@@ -1794,7 +1800,8 @@ function changeMusicTrack(index) {
   musicDuration = 14000;
   put("musicTitle", musicTracks[musicIndex].title);
   put("musicArtist", musicTracks[musicIndex].artist);
-  put("musicBle", "已连");
+  btConnected = true;
+  renderMusic();
   loadMusicLyrics();
 }
 
