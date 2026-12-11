@@ -714,7 +714,7 @@
   .status-bar {height:26px;padding:0 6px;border-bottom:1px solid;position:relative}
   .sb-left {gap:4px}.sb-page,.sb-ai-pill {border-radius:4px;height:20px;width:62px;text-align:center;overflow:hidden}
   .sb-ai-pill {width:116px}.sb-right {position:absolute;left:220px;gap:2px}
-  #sbWifi {width:56px;text-align:right;padding:0}#sbBat {width:36px;text-align:right}
+  #sbWifi {width:56px;height:22px;display:inline-flex;align-items:center;justify-content:center;gap:2px;padding:0}#sbWifi .wifi-alert {width:5px;font:bold 16px/1 sans-serif}#sbWifi .wifi-alert[hidden] {display:block;visibility:hidden}#sbBat {width:36px;text-align:right}
   .sb-battery-case {width:28px;height:13px}
   .pages-viewport,.pages-track,.page {height:274px}.pages-track {transition:none}.page {width:356px;padding:8px;gap:8px}
   .nav-bar {position:absolute;top:0;left:0;width:44px;height:300px;border:0;border-right:2px solid;padding:3px 0}
@@ -752,7 +752,7 @@
           <span class="sb-ai-pill alert" id="sbAiPill" title="点按直达 AI 状态页">● CODEX 运行中</span>
         </div>
         <div class="sb-right mono">
-          <button type="button" class="screen-button" id="sbWifi" aria-controls="wifiDialog" aria-expanded="false">WiFi正常</button>
+          <button type="button" class="screen-button" id="sbWifi" aria-controls="wifiDialog" aria-expanded="false" aria-label="Wi-Fi 已连接，打开配网"><svg aria-hidden="true" width="20" height="14" viewBox="0 0 20 14" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 5 Q10 -3 19 5 M4 8 Q10 2 16 8 M7 10.5 Q10 7 13 10.5"/><circle cx="10" cy="13" r="1" fill="currentColor" stroke="none"/></svg><span class="wifi-alert" aria-hidden="true" hidden>!</span></button>
           <span class="sb-battery">
             <span id="sbBat">--</span>
             <span class="sb-battery-case" aria-hidden="true">
@@ -1645,7 +1645,8 @@ document.querySelectorAll("[data-ai]").forEach(btn => {
 
 function renderWifiStatus(bridgeOnline) {
   const online = wifiSsid ? wifiOnline : bridgeOnline;
-  put("sbWifi", online ? "WiFi正常" : "WiFi断开");
+  el("sbWifi").querySelector(".wifi-alert").hidden = !!online;
+  el("sbWifi").setAttribute("aria-label", online ? "Wi-Fi 已连接，打开配网" : "Wi-Fi 已断开，打开配网");
   el("sbWifi").title = online && wifiSsid ? "已连接 " + wifiSsid + "（模拟）" : "点按进行 Wi-Fi 配网";
 }
 

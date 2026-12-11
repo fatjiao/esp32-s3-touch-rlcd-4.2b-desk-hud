@@ -47,6 +47,50 @@ static const lv_image_dsc_t charging_icon = {
     .data_size = sizeof(charging_pixels), .data = charging_pixels,
 };
 
+static const uint8_t wifi_signal_pixels[] = {
+    0,0,0,0, 0,0,0,255, 0,0,0,0, 0,0,0,0,
+    0x00, 0x05, 0x55, 0x50, 0x00,
+    0x00, 0x55, 0x55, 0x55, 0x00,
+    0x05, 0x50, 0x00, 0x05, 0x50,
+    0x15, 0x00, 0x00, 0x00, 0x54,
+    0x50, 0x00, 0x55, 0x50, 0x05,
+    0x00, 0x05, 0x55, 0x55, 0x50,
+    0x00, 0x15, 0x00, 0x00, 0x54,
+    0x00, 0x14, 0x00, 0x00, 0x14,
+    0x00, 0x00, 0x55, 0x00, 0x00,
+    0x00, 0x05, 0x55, 0x50, 0x00,
+    0x00, 0x05, 0x00, 0x50, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x14, 0x00, 0x00,
+    0x00, 0x00, 0x14, 0x00, 0x00,
+};
+static const lv_image_dsc_t wifi_signal_icon = {
+    .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_I2, .w = 20, .h = 14, .stride = 5 },
+    .data_size = sizeof(wifi_signal_pixels), .data = wifi_signal_pixels,
+};
+
+static const uint8_t wifi_alert_pixels[] = {
+    0,0,0,0, 0,0,0,255, 0,0,0,0, 0,0,0,0,
+    0x54,
+    0x54,
+    0x54,
+    0x54,
+    0x54,
+    0x54,
+    0x54,
+    0x54,
+    0x54,
+    0x54,
+    0x00,
+    0x00,
+    0x54,
+    0x54,
+};
+static const lv_image_dsc_t wifi_alert_icon = {
+    .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_I2, .w = 4, .h = 14, .stride = 1 },
+    .data_size = sizeof(wifi_alert_pixels), .data = wifi_alert_pixels,
+};
+
 #define BATTERY_FILL_WIDTH 22
 #define QUOTA_SEGMENT_COUNT 10
 #define USAGE_SHARE_WIDTH 144
@@ -91,7 +135,7 @@ static const lv_image_dsc_t halftone_image = {
 };
 
 static struct {
-    lv_obj_t *root, *view, *tiles[PAGE_COUNT], *nav[PAGE_COUNT], *page_tag, *pill, *wifi;
+    lv_obj_t *root, *view, *tiles[PAGE_COUNT], *nav[PAGE_COUNT], *page_tag, *pill, *wifi, *wifi_alert;
     lv_obj_t *battery, *battery_fill, *battery_bolt;
     lv_obj_t *clock, *seconds, *date, *weekday, *home_system;
     lv_obj_t *outdoor_title, *outdoor_temp, *outdoor_condition, *outdoor_cache;
@@ -1541,10 +1585,16 @@ void desk_hud_ui_init(lv_obj_t *parent)
     lv_obj_set_style_border_color(ui.pill, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(ui.pill, LV_OPA_COVER, 0);
     click(ui.pill, jump, 1);
-    ui.wifi = label(ui.root, 244, 5, 74, "");
-    lv_obj_set_height(ui.wifi, 18);
-    lv_label_set_long_mode(ui.wifi, LV_LABEL_LONG_CLIP);
-    lv_obj_set_style_text_align(ui.wifi, LV_TEXT_ALIGN_RIGHT, 0);
+    ui.wifi = box(ui.root, 280, 2, 38, 22, 0);
+    lv_obj_set_style_bg_opa(ui.wifi, LV_OPA_TRANSP, 0);
+    lv_obj_t *wifi_signal = lv_image_create(ui.wifi);
+    lv_image_set_src(wifi_signal, &wifi_signal_icon);
+    lv_obj_set_pos(wifi_signal, 6, 4);
+    lv_obj_remove_flag(wifi_signal, LV_OBJ_FLAG_CLICKABLE);
+    ui.wifi_alert = lv_image_create(ui.wifi);
+    lv_image_set_src(ui.wifi_alert, &wifi_alert_icon);
+    lv_obj_set_pos(ui.wifi_alert, 28, 4);
+    lv_obj_remove_flag(ui.wifi_alert, LV_OBJ_FLAG_CLICKABLE);
     click(ui.wifi, open_wifi, 0);
     ui.battery = label(ui.root, 320, 5, 38, "");
     lv_obj_set_height(ui.battery, 18);
@@ -1625,8 +1675,7 @@ void desk_hud_ui_update(const desk_hud_snapshot_t *data)
 {
     if (!ui.root || !data) return;
     if (data != &ui.data) ui.data = *data;
-    lv_label_set_text(ui.wifi, !data->device.wifi_valid ? "WiFi --" :
-                      data->device.wifi_connected ? "WiFi正常" : "WiFi断开");
+    hide(ui.wifi_alert, data->device.wifi_valid && data->device.wifi_connected);
     unsigned battery_pct = data->device.battery_pct <= 100 ? data->device.battery_pct : 100;
     if (data->device.battery_valid) {
         lv_label_set_text_fmt(ui.battery, "%u%%", battery_pct);
