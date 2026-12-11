@@ -1,8 +1,10 @@
+# 从天气服务读取城市实况及日温度范围，成功结果缓存十分钟，失败时保留旧值或初始占位值。
 from urllib.parse import urlencode
 
 from .remote import RemoteCache, fetch_json, number
 
 
+# 为指定城市建立后台刷新缓存，保留城市标识以便缺少天气数据时展示。
 def weather_cache(city, city_zh):
     location = (22.5455, 114.0683) if city.lower() == "shenzhen" else None
     base = dict(city=city, city_zh=city_zh)

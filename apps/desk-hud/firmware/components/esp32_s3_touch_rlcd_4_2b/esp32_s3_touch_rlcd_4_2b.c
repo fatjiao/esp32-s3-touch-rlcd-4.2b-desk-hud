@@ -1,3 +1,4 @@
+/* ESP32-S3-Touch-RLCD-4.2B 板级支持，管理共享总线、音频会话和单色屏刷新。 */
 #include "driver/usb_serial_jtag.h"
 #include <stdio.h>
 #include <limits.h>
@@ -135,6 +136,7 @@ static int64_t battery_updated_us;
 static int battery_sum_mv, battery_samples, battery_filtered_q4;
 static bool battery_read_error;
 
+/* 按电池电压分段估算剩余容量，4.05 V 对应曲线高端。 */
 static int battery_estimate_percent(int voltage_mv)
 {
     static const struct { int mv, pct; } curve[] = {
@@ -152,6 +154,7 @@ static int battery_estimate_percent(int voltage_mv)
     return 100;
 }
 
+/* 结合电池采样与 USB 状态估算充电指示，板上没有独立充电状态脚。 */
 static void battery_poll(void *unused)
 {
     (void)unused;
@@ -481,6 +484,7 @@ done:
     return ret;
 }
 
+/* 从 SHTC3 获取温湿度读数。 */
 esp_err_t bsp_sensor_read_environment(float *temperature, float *humidity)
 {
     if (!temperature || !humidity) return ESP_ERR_INVALID_ARG;
@@ -521,6 +525,7 @@ esp_err_t bsp_sensor_read_datetime(bsp_sensor_datetime_t *datetime)
     return ret;
 }
 
+/* 将日期和时间写入 PCF85063A。 */
 esp_err_t bsp_sensor_set_datetime(const bsp_sensor_datetime_t *t)
 {
     if (!sensor_datetime_valid(t)) return ESP_ERR_INVALID_ARG;
@@ -927,6 +932,7 @@ esp_err_t bsp_audio_playback_close(void)
     return ret;
 }
 
+/* 配置 ES7210 采集链路，按四槽 TDM 接收麦克风数据。 */
 esp_codec_dev_handle_t bsp_audio_codec_microphone_init(void)
 {
     if (microphone_codec) return microphone_codec;
@@ -1102,6 +1108,7 @@ static bool bsp_display_flush_ready(esp_lcd_panel_io_handle_t panel_io, esp_lcd_
     return false;
 }
 
+/* 预计算像素转换表，减少每帧打包时的位运算。 */
 static void bsp_display_st7305_lut_init(void)
 {
     if (st7305_lut_initialized) {
@@ -1143,6 +1150,7 @@ static void bsp_display_st7305_lut_init(void)
     st7305_lut_initialized = true;
 }
 
+/* 将 LVGL 单色像素重排为 ST7305 所需的传输布局。 */
 static void bsp_display_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 {
     if (!lv_display_flush_is_last(disp)) {
@@ -1291,6 +1299,7 @@ uint8_t bsp_touch_get_contacts(esp_lcd_touch_point_data_t *contacts, uint8_t cap
     return esp_lcd_touch_get_data(tp, contacts, &count, capacity) == ESP_OK ? count : 0;
 }
 
+/* 在共享 I²C 上初始化 CST836U，触点由轮询读取。 */
 esp_err_t bsp_touch_new(const bsp_touch_config_t *config, esp_lcd_touch_handle_t *ret_touch)
 {
     (void)config;

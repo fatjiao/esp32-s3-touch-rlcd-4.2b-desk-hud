@@ -1,3 +1,4 @@
+# 按标的和周期缓存 15 秒的行情 K 线，刷新失败时保留已有图表。
 """On-demand five-minute futures candles."""
 import json
 import threading
@@ -169,6 +170,7 @@ def daily_bars(symbol):
     return bars
 
 
+# 按 5m 或 1d 返回来源和蜡烛数据；支持 Yahoo 的标的在新浪数据不足时尝试备用源。
 def fetch_bars(symbol, latest_quote, interval="5m"):
     if interval == "1d":
         if symbol not in YAHOO_SYMBOLS:
@@ -206,6 +208,7 @@ def fetch_bars(symbol, latest_quote, interval="5m"):
     return "yahoo", yahoo_bars(symbol)
 
 
+# 串行刷新同一标的和周期的图表，首次取数前提供空蜡烛列表。
 class KlineCache:
     """Serialize concurrent refreshes for one symbol and keep its last good chart."""
 

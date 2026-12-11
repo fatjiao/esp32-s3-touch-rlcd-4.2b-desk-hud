@@ -1,3 +1,4 @@
+# 按歌曲缓存网易云音乐的定时歌词，缓存有效期为 30 分钟，未取得歌词时可返回空列表。
 """Timed lyrics from NetEase Cloud Music."""
 
 import json
@@ -23,6 +24,7 @@ STAMP = re.compile(r"\[([0-9]{1,6}):([0-5]?[0-9])(?:[.:]([0-9]{1,3}))?\]")
 OFFSET = re.compile(r"^\s*\[offset:\s*([+-]?[0-9]{1,9})\]\s*$", re.MULTILINE | re.IGNORECASE)
 
 
+# 将 LRC 时间标签转换为定时歌词，跳过没有歌词正文的空行。
 def parse_lrc(lrc):
     lrc = lrc.lstrip("\ufeff")
     offset_tag = OFFSET.search(lrc)
@@ -110,6 +112,7 @@ def encode_json(data):
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
+# 按 UTF-8 字节预算生成歌词响应，控制长文本和整包大小。
 def encode_lyrics(title, artist, lines):
     body = bytearray(encode_json({"title": title, "artist": artist, "source": "netease"})[:-1])
     body.extend(b',"lines":[')
@@ -125,6 +128,7 @@ def encode_lyrics(title, artist, lines):
     return bytes(body)
 
 
+# 复用同一首歌的紧凑响应，并合并并发查询。
 class LyricsCache:
     """Cache compact responses and share concurrent lookups for the same track."""
 

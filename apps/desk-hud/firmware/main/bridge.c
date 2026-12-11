@@ -1,3 +1,4 @@
+/* 从桥接 JSON 提取显示数据，按模型容量限制字符串与序列长度。 */
 #include "bridge.h"
 
 #include <float.h>
@@ -182,6 +183,7 @@ static void read_pc(const cJSON *data, desk_hud_pc_stats_t *out)
     out->uptime_min = count(uptime);
 }
 
+/* 从桥接响应提取各页面共用的快照字段。 */
 bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out)
 {
     cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
@@ -234,6 +236,7 @@ static bool read_candle(const cJSON *item, bool daily, desk_hud_kline_candle_t *
     return true;
 }
 
+/* 将行情响应转换为有界蜡烛数组。 */
 bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_kline_t *out)
 {
     cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
@@ -267,6 +270,7 @@ bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_
     return valid;
 }
 
+/* 将歌词整理为时间戳和正文偏移索引。 */
 bool desk_hud_bridge_parse_lyrics(const char *json, desk_hud_lyrics_t *out)
 {
     cJSON *root = cJSON_ParseWithOpts(json, NULL, true);

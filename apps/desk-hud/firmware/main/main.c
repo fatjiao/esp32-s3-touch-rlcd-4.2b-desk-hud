@@ -1,3 +1,4 @@
+/* 协调板载外设、网络任务与界面，将本地采样和桥接数据汇入显示快照。 */
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -26,6 +27,7 @@ static bool check_peripheral(const char *operation, esp_err_t err)
     return err == ESP_OK;
 }
 
+/* 将当前时间同步到显示快照。 */
 static void update_clock(desk_hud_clock_t *out, bool system_synced, bool rtc_ready)
 {
     struct tm local;
@@ -55,6 +57,7 @@ static void update_clock(desk_hud_clock_t *out, bool system_synced, bool rtc_rea
     strftime(out->date, sizeof(out->date), "%Y-%m-%d", &local);
 }
 
+/* 将时间写回板载实时时钟。 */
 static bool write_rtc(void)
 {
     time_t epoch = time(NULL);
@@ -74,6 +77,7 @@ static bool write_rtc(void)
     return true;
 }
 
+/* 读取板载温湿度，更新采样有效标志。 */
 static void update_environment(desk_hud_snapshot_t *state, bool sht_ready, bool battery_ready)
 {
     state->indoor.valid = sht_ready &&
@@ -89,6 +93,7 @@ static void update_environment(desk_hud_snapshot_t *state, bool sht_ready, bool 
     ble_music_set_battery(state->device.battery_pct, state->device.battery_valid);
 }
 
+/* 合并桥接结果，供页面读取。 */
 static void update_bridge(desk_hud_snapshot_t *state)
 {
     static desk_hud_bridge_data_t remote;
@@ -104,6 +109,7 @@ static void update_bridge(desk_hud_snapshot_t *state)
     state->bridge_online = remote.online;
 }
 
+/* 将选中标的与周期交给网络层。 */
 static void request_kline(const char *symbol, const char *interval)
 {
     if (!desk_hud_network_request_kline(symbol, interval)) {
@@ -111,6 +117,7 @@ static void request_kline(const char *symbol, const char *interval)
     }
 }
 
+/* 将异步返回的行情结果交给图表。 */
 static void update_kline(void)
 {
     #ifdef ESP_PLATFORM
@@ -126,12 +133,14 @@ static void update_kline(void)
     }
 }
 
+/* 将配网状态传递给界面。 */
 static void update_wifi(void)
 {
     desk_hud_wifi_state_t state;
     if (desk_hud_network_read_wifi(&state)) desk_hud_ui_set_wifi(&state);
 }
 
+/* 周期性汇总设备状态并更新界面。 */
 static void local_task(void *arg)
 {
     // Wait until network and BLE initialization have finished before polling their state.
@@ -247,6 +256,7 @@ static void local_task(void *arg)
     }
 }
 
+/* 初始化保存配置所需的非易失存储。 */
 static esp_err_t init_nvs(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -258,6 +268,7 @@ static esp_err_t init_nvs(void)
     return err;
 }
 
+/* 初始化板级资源并启动后台任务。 */
 void app_main(void)
 {
     setenv("TZ", CONFIG_DESK_HUD_TZ, 1);

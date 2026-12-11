@@ -1,3 +1,4 @@
+/* 通过 NimBLE 处理媒体遥控和 Apple Media Service（AMS）曲目信息。 */
 #include "ble_music.h"
 
 #include <math.h>
@@ -169,6 +170,7 @@ static void utf8_terminate(char *value, size_t length)
     value[pos] = '\0';
 }
 
+/* 将 AMS 实体属性更新映射为播放器或曲目信息。 */
 static void apply_ams_field(enum ams_field field, char *text, size_t len)
 {
     utf8_terminate(text, len);
@@ -368,6 +370,7 @@ static void ams_continue(void)
     }
 }
 
+/* 处理手机推送的 AMS 属性变化。 */
 static void receive_ams_update(const struct os_mbuf *om)
 {
     uint8_t header[3];
@@ -539,6 +542,7 @@ static int service_cb(uint16_t conn, const struct ble_gatt_error *error,
     return 0;
 }
 
+/* 查找远端媒体服务及其 GATT 特征。 */
 static void discover_peer(bool service_changed)
 {
     discovery.watch_service_changed = service_changed;
@@ -568,6 +572,7 @@ static int send_hid(uint8_t report)
     return om ? ble_gatts_notify_custom(connection, report_handle, om) : BLE_HS_ENOMEM;
 }
 
+/* 将待发送的媒体按键命令交给蓝牙链路。 */
 static void dispatch_commands(struct ble_npl_event *event)
 {
     desk_hud_music_command_t command;
@@ -635,6 +640,7 @@ static void advertise(void)
     }
 }
 
+/* 清理随当前蓝牙连接失效的状态。 */
 static void reset_link(void)
 {
     connection = BLE_HS_CONN_HANDLE_NONE;
@@ -731,6 +737,7 @@ static void host_task(void *arg)
     nimble_port_freertos_deinit();
 }
 
+/* 初始化 NimBLE 主机及媒体控制服务。 */
 esp_err_t ble_music_init(void)
 {
     if (command_queue != NULL) {

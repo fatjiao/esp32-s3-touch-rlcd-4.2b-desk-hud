@@ -1,3 +1,4 @@
+/* 管理 Wi-Fi、SNTP 与 HTTP 桥接请求，通过任务和队列交付异步结果。 */
 #include "network.h"
 
 #include <stdatomic.h>
@@ -87,6 +88,7 @@ typedef struct {
     bool overflow;
 } http_response_t;
 
+/* 处理无线连接和地址分配事件。 */
 static void network_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
@@ -134,12 +136,14 @@ static esp_err_t http_event(esp_http_client_event_t *event)
     return ESP_OK;
 }
 
+/* 收集 HTTP 响应正文，供对应的数据解析器读取。 */
 static bool fetch_body(const char *url, int timeout_ms, char *body, size_t capacity)
 {
     http_response_t response = {.body = body, .capacity = capacity};
     const esp_http_client_config_t config = {
         .url = url,
         .timeout_ms = timeout_ms,
+        /* 为编码后较长的歌词请求 URL 预留发送空间，避免请求行被截断。 */
         .buffer_size_tx = 1536,
         .disable_auto_redirect = true,
         .event_handler = http_event,
@@ -183,6 +187,7 @@ static int bridge_origin_length(void)
     return authority_length ? (int)(authority - base + authority_length) : 0;
 }
 
+/* 获取指定标的和周期的蜡烛数据。 */
 static bool fetch_kline(const char *symbol, const char *interval, desk_hud_kline_t *out)
 {
     #ifdef ESP_PLATFORM
@@ -216,6 +221,7 @@ static void url_encode(const char *value, char *out)
     *out = '\0';
 }
 
+/* 根据曲目信息请求同步歌词。 */
 static bool fetch_lyrics(const lyrics_request_t *request, desk_hud_lyrics_t *out)
 {
     static char body[DESK_HUD_LYRICS_BODY_CAPACITY];
@@ -233,6 +239,7 @@ static bool fetch_lyrics(const lyrics_request_t *request, desk_hud_lyrics_t *out
            fetch_body(url, 9500, body, sizeof(body)) && desk_hud_bridge_parse_lyrics(body, out);
 }
 
+/* 在后台处理歌词请求，避免 HTTP 等待阻塞界面。 */
 static void lyrics_task(void *arg)
 {
     (void)arg;
@@ -251,6 +258,7 @@ static void lyrics_task(void *arg)
     }
 }
 
+/* 在后台按请求获取指定行情序列。 */
 static void kline_task(void *arg)
 {
     (void)arg;
@@ -282,6 +290,7 @@ static bool credentials_valid(const wifi_credentials_t *credentials)
            credentials->password[sizeof(credentials->password) - 1] == '\0';
 }
 
+/* 将配网凭据写入非易失存储。 */
 static esp_err_t credentials_save(const wifi_credentials_t *credentials)
 {
     nvs_handle_t handle;
@@ -294,6 +303,7 @@ static esp_err_t credentials_save(const wifi_credentials_t *credentials)
     return err;
 }
 
+/* 读取已保存的无线网络凭据。 */
 static void credentials_load(wifi_credentials_t *credentials)
 {
     nvs_handle_t handle;
@@ -347,6 +357,7 @@ static void add_access_point(desk_hud_wifi_state_t *state, const wifi_ap_record_
     ap->secured = record->authmode != WIFI_AUTH_OPEN;
 }
 
+/* 汇总扫描结果并发布可选网络列表。 */
 static void finish_scan(desk_hud_wifi_state_t *state, bool success)
 {
     uint16_t count = 0;
@@ -361,6 +372,7 @@ static void finish_scan(desk_hud_wifi_state_t *state, bool success)
     publish_wifi(state, success ? DESK_HUD_WIFI_SCAN_READY : DESK_HUD_WIFI_SCAN_FAILED);
 }
 
+/* 在后台执行扫描与连接请求。 */
 static void wifi_task(void *arg)
 {
     bool configured = arg != NULL;
@@ -439,6 +451,7 @@ static void wifi_task(void *arg)
     }
 }
 
+/* 周期性获取桥接快照。 */
 static void network_task(void *arg)
 {
     (void)arg;
@@ -496,6 +509,7 @@ static QueueHandle_t create_result_queue(UBaseType_t item_size)
     return xQueueCreateWithCaps(1, item_size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 
+/* 初始化无线网络及后台请求任务。 */
 esp_err_t desk_hud_network_start(void)
 {
     wifi_credentials_t credentials;

@@ -1,8 +1,10 @@
+/* 声明 Wi-Fi 管理、时间同步及桥接请求接口，供主任务提交请求和读取结果。 */
 #pragma once
 
 #include "bridge.h"
 #include "esp_err.h"
 
+/* 初始化无线网络及后台请求任务。 */
 esp_err_t desk_hud_network_start(void);
 bool desk_hud_network_connected(void);
 bool desk_hud_network_take_time_sync(void);

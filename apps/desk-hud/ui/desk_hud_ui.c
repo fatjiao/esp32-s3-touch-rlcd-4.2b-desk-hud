@@ -1,3 +1,4 @@
+/* 在 ST7305 单色屏上组织 LVGL 页面，处理行情拖动、配网和媒体控制。 */
 #include "desk_hud_ui.h"
 
 #include <inttypes.h>
@@ -207,6 +208,7 @@ static void page_gesture(lv_event_t *event)
     if (dir == LV_DIR_BOTTOM && ui.page > 0) desk_hud_ui_set_page(ui.page - 1);
 }
 
+/* 用重复的 64×64 黑白网点表现明暗层次，适配单色像素。 */
 static void set_halftone(lv_obj_t *obj)
 {
     lv_obj_set_style_bg_image_src(obj, &halftone_image, 0);
@@ -310,6 +312,7 @@ static const char *home_weather_condition(const char *condition)
     return condition[0] ? condition : "--";
 }
 
+/* 更新首页页面控件。 */
 static void render_home(void)
 {
     const desk_hud_snapshot_t *d = &ui.data;
@@ -378,6 +381,7 @@ static void render_home(void)
     }
 }
 
+/* 更新代理状态页面控件。 */
 static void render_ai(void)
 {
     const desk_hud_snapshot_t *d = &ui.data;
@@ -408,6 +412,7 @@ static void render_ai(void)
     lv_label_set_text(ui.bridge, d->bridge_online ? "PC 桥接：在线" : "PC 桥接：离线");
 }
 
+/* 更新配额窗口页面控件。 */
 static void render_quota_window(quota_window_t *window, bool valid, unsigned percent, const char *reset)
 {
     if (percent > 100) percent = 100;
@@ -443,6 +448,7 @@ static bool has_daily_usage_source(const char *source)
     return source[0] && strcmp(source, "missing") != 0;
 }
 
+/* 更新当日配额页面控件。 */
 static void render_quota_today(const desk_hud_usage_t *usage)
 {
     const desk_hud_usage_total_t *periods[] = {&usage->today, &usage->week_total, &usage->month};
@@ -478,6 +484,7 @@ static void quota_period_clicked(lv_event_t *event)
     render_quota_today(&ui.data.ai_usage);
 }
 
+/* 更新累计用量页面控件。 */
 static void render_token_total(void)
 {
     const desk_hud_usage_t *usage = &ui.data.ai_usage;
@@ -500,6 +507,7 @@ static void render_token_total(void)
     }
 }
 
+/* 更新用量页面控件。 */
 static void render_usage(void)
 {
     const desk_hud_usage_t *usage = &ui.data.ai_usage;
@@ -541,6 +549,7 @@ static void format_music_time(char *text, size_t size, int64_t milliseconds)
     snprintf(text, size, "%02" PRId64 ":%02" PRId64, seconds / 60, seconds % 60);
 }
 
+/* 更新媒体页面控件。 */
 static void render_music(void)
 {
     const desk_hud_music_state_t *music = &ui.music;
@@ -587,6 +596,7 @@ static void render_music(void)
     }
 }
 
+/* 更新行情详情价格页面控件。 */
 static void render_detail_price(void)
 {
     for (unsigned i = 0; i < ui.data.market_count && i < DESK_HUD_MARKET_MAX; i++) {
@@ -626,6 +636,7 @@ static const char *chart_interval(void)
     return ui.daily ? "1d" : "5m";
 }
 
+/* 将可见区间的蜡烛映射到图表坐标。 */
 static void draw_window(void)
 {
     size_t count = ui.chart.count < 42 ? ui.chart.count : 42;
@@ -683,6 +694,7 @@ void desk_hud_ui_set_kline(const desk_hud_kline_t *chart)
     draw_window();
 }
 
+/* 根据拖动距离平移可见蜡烛窗口，浏览已获取的历史数据。 */
 static void pan_chart(lv_event_t *event)
 {
     if (ui.chart.count <= 42) return;
@@ -729,6 +741,7 @@ static void format_book_price(char *text, size_t size, float value)
     }
 }
 
+/* 更新行情页面控件。 */
 static void render_market(void)
 {
     int pitch = ui.data.market_count == DESK_HUD_MARKET_MAX ? 31 : 35;
@@ -756,6 +769,7 @@ static void render_market(void)
     if (!lv_obj_has_flag(ui.overlay, LV_OBJ_FLAG_HIDDEN)) render_detail_price();
 }
 
+/* 更新主机状态页面控件。 */
 static void render_pc(void)
 {
     const desk_hud_pc_stats_t *pc = &ui.data.pc;
@@ -778,6 +792,7 @@ static void render_pc(void)
     } else lv_label_set_text(ui.uptime, "运行时间   --");
 }
 
+/* 更新排针状态行页面控件。 */
 static void render_io_row(unsigned row)
 {
     const desk_hud_ext_io_t *io = &ui.data.ext_io[row];
@@ -835,6 +850,7 @@ static void tile_changed(lv_event_t *event)
     }
 }
 
+/* 切换目标页。ST7305 无 TE 同步，关闭过渡动画可减少中间帧撕裂。 */
 static void jump(lv_event_t *event)
 {
     desk_hud_ui_set_page((uintptr_t)lv_event_get_user_data(event));
@@ -934,6 +950,7 @@ static void show_wifi_keyboard(bool show)
     lv_keyboard_set_textarea(ui.keyboard, show ? ui.password : NULL);
 }
 
+/* 更新配网页面控件。 */
 static void render_wifi(void)
 {
     bool selected = ui.wifi_selected.ssid[0] != '\0';
@@ -1084,6 +1101,7 @@ static void wifi_key_pressed(lv_event_t *event)
     else lv_textarea_add_text(password, strcmp(key, "空格") == 0 ? " " : key);
 }
 
+/* 创建配网页面控件。 */
 static void build_wifi(void)
 {
     ui.wifi_overlay = box(ui.root, 0, 0, 400, 300, 0);
@@ -1168,6 +1186,7 @@ static lv_obj_t *home_label(lv_obj_t *parent, int x, int y, int w, const lv_font
     return obj;
 }
 
+/* 创建首页页面控件。 */
 static void build_home(lv_obj_t *tile)
 {
     set_halftone(tile);
@@ -1238,6 +1257,7 @@ static void build_home(lv_obj_t *tile)
     click(market, jump, 3);
 }
 
+/* 创建代理状态页面控件。 */
 static void build_ai(lv_obj_t *tile)
 {
     const char *names[] = {"CODEX", "ANTIGRAVITY"};
@@ -1266,6 +1286,7 @@ static void build_ai(lv_obj_t *tile)
     ui.bridge = label(bridge_card, 9, 6, 204, "");
 }
 
+/* 创建配额页面控件。 */
 static void build_quota(lv_obj_t *view)
 {
     const char *names[] = {"CODEX", "ANTIGRAVITY"};
@@ -1325,6 +1346,7 @@ static void build_quota(lv_obj_t *view)
     lv_obj_set_style_text_align(ui.quota_today, LV_TEXT_ALIGN_RIGHT, 0);
 }
 
+/* 创建用量统计页面控件。 */
 static void build_token_stats(lv_obj_t *view)
 {
     lv_obj_t *total = box(view, 8, 0, 166, 92, 2);
@@ -1365,6 +1387,7 @@ static void build_token_stats(lv_obj_t *view)
     }
 }
 
+/* 创建用量页面控件。 */
 static void build_usage(lv_obj_t *tile)
 {
     ui.usage_tabs[0] = action(tile, 8, 8, 166, 26, "剩余额度", select_usage_view, 0);
@@ -1376,6 +1399,7 @@ static void build_usage(lv_obj_t *tile)
     show_usage_view(false);
 }
 
+/* 创建行情页面控件。 */
 static void build_market(lv_obj_t *tile)
 {
     label(tile, 10, 3, 336, "实时期货 · 买一/卖一 · 点按看5mK线");
@@ -1434,6 +1458,7 @@ static void build_market(lv_obj_t *tile)
     hide(ui.overlay, true);
 }
 
+/* 创建主机状态页面控件。 */
 static void build_pc(lv_obj_t *tile)
 {
     const char *names[] = {"CPU 占用", "内存占用", "C 盘空间"};
@@ -1450,6 +1475,7 @@ static void build_pc(lv_obj_t *tile)
     ui.uptime = label(box(tile, 8, 230, 340, 36, 2), 9, 7, 316, "");
 }
 
+/* 创建扩展排针页面控件。 */
 static void build_io(lv_obj_t *tile)
 {
     const char *modes[] = {"低", "高", "ADC", "PWM"};
@@ -1478,6 +1504,7 @@ static void music_command(lv_event_t *event)
     }
 }
 
+/* 创建媒体页面控件。 */
 static void build_music(lv_obj_t *tile)
 {
     lv_obj_set_style_bg_color(tile, lv_color_black(), 0);
@@ -1562,6 +1589,7 @@ static void root_deleted(lv_event_t *event)
     music_lyrics.count = 0;
 }
 
+/* 创建页面对象并绑定交互事件。 */
 void desk_hud_ui_init(lv_obj_t *parent)
 {
     if (!parent) return;
@@ -1671,6 +1699,7 @@ void desk_hud_ui_init(lv_obj_t *parent)
     desk_hud_ui_update(&ui.data);
 }
 
+/* 按最新快照更新各页显示。 */
 void desk_hud_ui_update(const desk_hud_snapshot_t *data)
 {
     if (!ui.root || !data) return;

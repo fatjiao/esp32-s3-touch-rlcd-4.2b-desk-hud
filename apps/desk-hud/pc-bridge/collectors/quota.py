@@ -1,3 +1,4 @@
+# 每 20 秒刷新 Codex 和 Antigravity 的额度缓存，读取失败时沿用上次结果，初始额度未知。
 from __future__ import annotations
 
 import json
@@ -58,6 +59,7 @@ def _countdown(reset_at: int | float | None, now: float) -> str:
     return f"{minutes}m"
 
 
+# 将缓存窗口转换为展示值，按当前时间计算倒计时并处理已到期的重置窗口。
 def snapshot_windows(cached: dict) -> dict[str, int | str | None]:
     now = time.time()
     result = {}
@@ -198,6 +200,7 @@ def collect_codex_quota_rpc(executable: str | None = None) -> dict | None:
     return None
 
 
+# 优先通过 codex app-server 的实时 RPC 读取额度，失败时从会话 JSONL 恢复最近的限额记录。
 def collect_codex_quota(sessions_dir: Path) -> dict[str, int | float | None] | None:
     live = collect_codex_quota_rpc()
     if live and (live.get("h5_pct") is not None or live.get("week_pct") is not None):
@@ -297,6 +300,7 @@ def collect_antigravity_quota() -> dict[str, int | float | None] | None:
     return None
 
 
+# 为两个代理分别建立缓存，Antigravity 只用已取得的字段更新历史额度。
 def quota_cache() -> dict[str, RemoteCache]:
     previous = empty_quota_windows()
 

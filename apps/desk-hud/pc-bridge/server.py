@@ -1,3 +1,4 @@
+# 为局域网 HUD 提供 HTTP 接口，汇总本机状态及远程采集器的缓存值，保留缺失字段和过期标记。
 """Desk HUD LAN bridge."""
 
 import argparse
@@ -25,6 +26,7 @@ def load_config(path):
     return config
 
 
+# 按配置持有采集器和状态覆盖项，供多个 HTTP 请求共享。
 class Bridge:
     def __init__(self, config):
         self.usage_path = Path(os.path.expandvars(config["ccusage_out_dir"])).expanduser()
@@ -67,6 +69,7 @@ class Bridge:
         except (OSError, ValueError):
             return None
 
+    # 按自选顺序汇总报价，以手动覆盖项更新本次快照的代理状态。
     def snapshot(self):
         now = datetime.now().astimezone()
         status = {
@@ -107,6 +110,7 @@ def encode_json(data):
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
+# 从最早的蜡烛开始裁剪，直到 UTF-8 响应小于字节上限。
 def encode_kline(data):
     body = encode_json(data)
     while len(body) >= kline.MAX_BYTES:

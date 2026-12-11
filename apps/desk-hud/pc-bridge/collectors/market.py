@@ -1,3 +1,4 @@
+# 新浪主力合约报价按批次缓存 2 秒，其他自选标的使用 Yahoo 的 60 秒缓存，失败时保留旧值。
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -72,6 +73,7 @@ def parse_sina_quote(symbol, fields, previous):
     return row
 
 
+# 批量请求新浪报价，单个标的解析失败时仅将该行旧报价标为过期。
 def fetch_sina_quotes(previous_rows):
     url = "https://hq.sinajs.cn/list=" + ",".join(SINA_SYMBOLS[symbol] for symbol in previous_rows)
     with urlopen(Request(url, headers=SINA_HEADERS), timeout=4) as response:
@@ -97,6 +99,7 @@ def sina_cache(symbols):
     return RemoteCache({"rows": rows}, fetch, SINA_TTL)
 
 
+# 从 Yahoo 日内五分钟收盘价生成走势，点数过多时等距抽样。
 def quote_cache(symbol):
     provider = PROVIDER_SYMBOLS.get(symbol, symbol)
 

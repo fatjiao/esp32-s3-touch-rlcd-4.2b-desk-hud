@@ -1,3 +1,4 @@
+# 按请求读取本地会话记录，结合调用方缓存的进程状态推断活动情况，缺少记录时返回默认状态。
 import json
 import os
 import re
@@ -45,6 +46,7 @@ def indexed_thread(path):
     return latest
 
 
+# 结合会话标题、更新时间和进程状态生成 Codex 状态条目。
 def collect_codex(path, running, now):
     indexed = indexed_thread(path.with_name("session_index.jsonl"))
     if indexed and indexed[1]:
@@ -137,6 +139,7 @@ def codex_running():
     return False
 
 
+# 校验手动状态，显式传入空状态时返回清除覆盖项的指令。
 def override(payload):
     if not isinstance(payload, dict) or payload.get("agent") not in AGENTS:
         raise ValueError("agent must be codex or antigravity")

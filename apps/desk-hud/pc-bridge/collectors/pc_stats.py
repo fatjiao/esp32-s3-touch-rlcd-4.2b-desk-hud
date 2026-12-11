@@ -1,3 +1,4 @@
+# 采集 Windows 系统计数器及系统盘用量，一秒内复用采样结果，无法取得的指标保留为空。
 """Windows system counters for the Desk HUD snapshot."""
 
 import ctypes
@@ -26,6 +27,7 @@ def filetime_ticks(value):
     return (value.dwHighDateTime << 32) | value.dwLowDateTime
 
 
+# 在请求间共享最近的采样，并保留计算 CPU 占用率所需的上一组计数。
 class PCStats:
     def __init__(self):
         self._lock = threading.Lock()
@@ -50,6 +52,7 @@ class PCStats:
                 self._next = now + 1
             return self._sample.copy()
 
+    # 用相邻采样的空闲与总计数差计算 CPU 占用率，首次采样只建立基准。
     def _collect(self):
         sample = dict.fromkeys(FIELDS)
         idle, kernel, user = (wintypes.FILETIME() for _ in range(3))

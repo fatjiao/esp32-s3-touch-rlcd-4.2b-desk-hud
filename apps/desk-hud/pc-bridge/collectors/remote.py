@@ -1,3 +1,4 @@
+# 封装 JSON 请求和异步 TTL 缓存，远程刷新失败时将上次结果标记为过期。
 import json
 import threading
 import time
@@ -12,6 +13,7 @@ def fetch_json(url, *, data=None, headers=None):
         return json.loads(response.read(512 * 1024))
 
 
+# 读取时返回最近完整值的浅拷贝，TTL 到期后由单个后台线程刷新。
 class RemoteCache:
     """Make the last complete value available while a daemon worker refreshes it."""
 
@@ -30,6 +32,7 @@ class RemoteCache:
                 threading.Thread(target=self._refresh, daemon=True).start()
             return self._value.copy()
 
+    # 成功后按 TTL 安排下次刷新，失败时保留旧值并在至多 60 秒后允许重试。
     def _refresh(self):
         value = None
         try:

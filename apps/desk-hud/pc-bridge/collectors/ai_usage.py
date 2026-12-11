@@ -1,3 +1,4 @@
+# 从按分钟刷新的 ccusage 缓存读取用量，日表或月表缺失时分别回读本地 JSON。
 import json
 import os
 import shutil
@@ -82,6 +83,7 @@ def usage_cache(configured=None):
             for agent in ("codex", "antigravity") for period in ("daily", "monthly")}
 
 
+# 按给定日期汇总用量。周总计从周一算起，趋势覆盖最近七天，缺少当月汇总时累加当月日记录。
 def collect(folder, today, live=None, *, quota_live=None):
     daily, monthly, source = {}, {}, {}
     remaining = {}

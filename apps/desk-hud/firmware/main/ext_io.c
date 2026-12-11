@@ -1,3 +1,4 @@
+/* 管理排针的数字输出、ADC 采样与 LEDC PWM，同一引脚按当前模式使用。 */
 #include "ext_io.h"
 #include "bsp/esp32_s3_touch_rlcd_4_2b.h"
 
@@ -25,6 +26,7 @@ static esp_err_t digital_output(uint8_t gpio, bool high)
     return err == ESP_OK ? gpio_config(&config) : err;
 }
 
+/* 初始化扩展排针的输出状态。 */
 void desk_hud_ext_io_init(void)
 {
     for (unsigned i = 0; i < DESK_HUD_EXT_IO_COUNT; i++) {
@@ -62,6 +64,7 @@ static esp_err_t start_adc(unsigned i)
     return err;
 }
 
+/* 切换前释放原模式占用的引脚资源，避免 PWM 输出干扰 ADC 采样。 */
 void desk_hud_ext_io_set(uint8_t gpio, desk_hud_io_mode_t mode, uint8_t duty)
 {
     unsigned i = 0;
@@ -116,6 +119,7 @@ void desk_hud_ext_io_set(uint8_t gpio, desk_hud_io_mode_t mode, uint8_t duty)
     }
 }
 
+/* 采集处于 ADC 模式的扩展引脚电压。 */
 void desk_hud_ext_io_sample(desk_hud_ext_io_t out[DESK_HUD_EXT_IO_COUNT])
 {
     adc_oneshot_unit_handle_t adc = bsp_battery_adc_handle();

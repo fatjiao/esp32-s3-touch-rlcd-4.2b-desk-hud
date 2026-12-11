@@ -1,3 +1,4 @@
+/* 声明桥接 JSON 到快照、K 线和歌词模型的解析接口。 */
 #pragma once
 
 #include "desk_hud_model.h"
@@ -12,6 +13,9 @@ typedef struct {
     bool online;
 } desk_hud_bridge_data_t;
 
+/* 从桥接响应提取各页面共用的快照字段。 */
 bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out);
+/* 将行情响应转换为有界蜡烛数组。 */
 bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_kline_t *out);
+/* 将歌词整理为时间戳和正文偏移索引。 */
 bool desk_hud_bridge_parse_lyrics(const char *json, desk_hud_lyrics_t *out);
