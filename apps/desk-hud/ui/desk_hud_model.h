@@ -113,7 +113,7 @@ typedef struct {
 } desk_hud_quota_agent_t;
 
 typedef struct {
-    desk_hud_usage_total_t today, month;
+    desk_hud_usage_total_t today, week_total, month;
     desk_hud_usage_day_t week[DESK_HUD_WEEK_DAYS];
     struct {
         desk_hud_usage_agent_source_t codex, antigravity;

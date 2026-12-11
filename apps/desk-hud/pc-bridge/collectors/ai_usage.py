@@ -106,10 +106,16 @@ def collect(folder, today, live=None, *, quota_live=None):
                              min(sum(v[1] for v in current), 1e9))
             if current:
                 source[name]["monthly"] = "daily"
+    week_start = (today - timedelta(days=today.weekday())).isoformat()
+    weekly = []
+    for rows in daily.values():
+        current = [v for day, v in rows.items() if week_start <= day <= today.isoformat()]
+        weekly.append((min(sum(v[0] for v in current), MAX_TOKENS),
+                       min(sum(v[1] for v in current), 1e9)))
     week = []
     for offset in range(6, -1, -1):
         date = (today - timedelta(days=offset)).isoformat()
         week.append(dict(date=date, tokens=sum(
             rows.get(date, (0, 0))[0] for rows in daily.values())))
     return dict(today=summarize(*(v.get(today.isoformat(), (0, 0)) for v in daily.values())),
-                month=summarize(*monthly.values()), week=week, source=source, quota=remaining)
+                week_total=summarize(*weekly), month=summarize(*monthly.values()), week=week, source=source, quota=remaining)

@@ -119,6 +119,7 @@ static void read_quota(const cJSON *data, desk_hud_quota_agent_t *out)
 static void read_usage(const cJSON *data, desk_hud_usage_t *out)
 {
     read_total(FIELD(data, "today"), &out->today);
+    read_total(FIELD(data, "week_total"), &out->week_total);
     read_total(FIELD(data, "month"), &out->month);
     const cJSON *day = NULL;
     size_t index = 0;

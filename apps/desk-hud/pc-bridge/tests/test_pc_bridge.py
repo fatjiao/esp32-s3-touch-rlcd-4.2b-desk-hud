@@ -50,6 +50,20 @@ def sina_fields(symbol, price, *, bid="", ask=""):
     return fields
 
 
+class WeeklyUsageTests(unittest.TestCase):
+    def test_calendar_week(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            today = date(2026, 12, 2)
+            self.assertEqual(ai_usage.collect(path, today)["week_total"], ai_usage.summarize((0, 0), (0, 0)))
+            for agent, scale in (("codex", 1), ("ag", 2)):
+                rows = [dict(date=day, totalTokens=n * scale, totalCost=n * scale / 10)
+                        for day, n in (("2026-11-29", 99), ("2026-11-30", 2),
+                                       ("2026-12-02", 3), ("2026-12-03", 99))]
+                (path / f"raw_{agent}_daily.json").write_text(json.dumps(rows))
+            self.assertEqual(ai_usage.collect(path, today)["week_total"], ai_usage.summarize((5, .5), (10, 1)))
+
+
 class SinaTests(unittest.TestCase):
     def test_hf_quote_uses_book_midpoint(self):
         self.assertEqual(market.SINA_TTL, 2)

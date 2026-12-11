@@ -100,6 +100,8 @@ static struct {
     lv_obj_t *cards[2], *ai_names[2], *ai_states[2], *titles[2], *updates[2], *bridge;
     lv_obj_t *bridge_sync;
     lv_obj_t *quota_view, *token_view, *usage_tabs[2], *quota_today;
+    uint8_t quota_period;
+    lv_obj_t *quota_period_btns[3];
     quota_window_t quota_windows[2][2];
     lv_obj_t *usage_period, *usage_tokens, *usage_cost;
     lv_obj_t *usage_share[2], *usage_share_fill[2];
@@ -399,8 +401,17 @@ static bool has_daily_usage_source(const char *source)
 
 static void render_quota_today(const desk_hud_usage_t *usage)
 {
-    const desk_hud_usage_total_t *today = &usage->today;
-    if (!today->tokens && today->cost_usd == 0 &&
+    const desk_hud_usage_total_t *periods[] = {&usage->today, &usage->week_total, &usage->month};
+    const desk_hud_usage_total_t *total = periods[ui.quota_period];
+    for (unsigned i = 0; i < 3; i++) {
+        lv_obj_t *btn = ui.quota_period_btns[i];
+        bool selected = ui.quota_period == i;
+        lv_obj_set_style_bg_color(btn, selected ? lv_color_black() : lv_color_white(), 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), selected ? lv_color_white() : lv_color_black(), 0);
+    }
+    bool monthly = ui.quota_period == 2 && (has_daily_usage_source(usage->source.codex.monthly) ||
+                                            has_daily_usage_source(usage->source.antigravity.monthly));
+    if (!monthly && !total->tokens && total->cost_usd == 0 &&
         !has_daily_usage_source(usage->source.codex.daily) &&
         !has_daily_usage_source(usage->source.antigravity.daily)) {
         set_text(ui.quota_today, "--");
@@ -408,9 +419,19 @@ static void render_quota_today(const desk_hud_usage_t *usage)
     }
 
     char tokens[32], text[64];
-    format_tokens(tokens, sizeof(tokens), today->tokens, "tokens");
-    snprintf(text, sizeof(text), "%s  $%.2f", tokens, today->cost_usd);
+    format_tokens(tokens, sizeof(tokens), total->tokens, "tok");
+    snprintf(text, sizeof(text), "%s  $%.2f", tokens, total->cost_usd);
     set_text(ui.quota_today, text);
+}
+
+static void quota_period_clicked(lv_event_t *event)
+{
+    lv_obj_t *target = lv_event_get_target_obj(event);
+    ui.quota_period = (ui.quota_period + 1) % 3;
+    for (unsigned i = 0; i < 3; i++) {
+        if (target == ui.quota_period_btns[i]) ui.quota_period = i;
+    }
+    render_quota_today(&ui.data.ai_usage);
 }
 
 static void render_token_total(void)
@@ -1241,8 +1262,22 @@ static void build_quota(lv_obj_t *view)
     lv_obj_set_style_radius(today, 8, 0);
     const lv_font_t *font = DESK_HUD_FONT_CN;
     int y = (26 - font->line_height) / 2;
-    home_label(today, 10, y, 70, font, "今日用量");
-    ui.quota_today = home_label(today, 88, y, 238, font, "--");
+    lv_obj_add_flag(today, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(today, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(today, quota_period_clicked, LV_EVENT_CLICKED, NULL);
+    const char *summary_periods[] = {"本日", "本周", "本月"};
+    for (unsigned i = 0; i < 3; i++) {
+        lv_obj_t *btn = box(today, 6 + 40 * i, 3, 38, 22, 1);
+        ui.quota_period_btns[i] = btn;
+        lv_obj_set_style_radius(btn, 5, 0);
+        lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(btn, LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_add_event_cb(btn, quota_period_clicked, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *caption = home_label(btn, 0, 0, 36, font, summary_periods[i]);
+        lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_center(caption);
+    }
+    ui.quota_today = home_label(today, 130, y, 202, font, "--");
     lv_obj_set_style_text_align(ui.quota_today, LV_TEXT_ALIGN_RIGHT, 0);
 }
 
