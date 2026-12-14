@@ -135,7 +135,6 @@ static int64_t battery_updated_us;
 /* Only the timer callback accesses the accumulator and filter. */
 static int battery_sum_mv, battery_samples, battery_filtered_q4;
 static bool battery_read_error;
-static int64_t battery_log_us;
 
 /* 按电池电压分段估算剩余容量，4.05 V 对应曲线高端。 */
 static int battery_estimate_percent(int voltage_mv)
@@ -206,9 +205,7 @@ static void battery_poll(void *unused)
     battery_cache = info;
     battery_updated_us = now;
     portEXIT_CRITICAL(&battery_lock);
-    /* 首次有效读数立即打印，之后每满 10 秒打印一次。 */
-    if (first || now - battery_log_us >= 10LL * 1000000) {
-        battery_log_us = now;
+    if (first) {
         ESP_LOGI(TAG, "Battery: %d mV, %d%%, charging=%s, usb=%s",
                  info.voltage_mv, info.percent,
                  info.charging ? "yes" : "no",
@@ -222,7 +219,6 @@ esp_err_t bsp_battery_init(void)
      * The shared timer performs one short ADC conversion per callback, without
      * sleeping or retrying; UI readers only access the cached result. */
     if (battery_timer) return ESP_OK;
-    battery_log_us = 0;
     const adc_oneshot_unit_init_cfg_t unit = {
         .unit_id = ADC_UNIT_1,
     };

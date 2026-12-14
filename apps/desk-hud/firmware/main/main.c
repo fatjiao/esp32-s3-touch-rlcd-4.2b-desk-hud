@@ -1,4 +1,6 @@
 /* 协调板载外设、网络任务与界面，将本地采样和桥接数据汇入显示快照。 */
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -141,6 +143,83 @@ static void update_wifi(void)
 }
 
 /* 周期性汇总设备状态并更新界面。 */
+static const char *status_percent(char *out, size_t size, bool valid, double value)
+{
+    if (!valid) return "--";
+    snprintf(out, size, "%.0f%%", value);
+    return out;
+}
+
+static void format_agent(char *out, size_t size, const desk_hud_ai_agent_t *agent,
+                         const desk_hud_quota_agent_t *quota)
+{
+    static const char *const names[] = {
+        [DESK_HUD_IDLE] = "IDLE", [DESK_HUD_RUNNING] = "RUNNING",
+        [DESK_HUD_WAIT_INPUT] = "WAIT_INPUT", [DESK_HUD_DONE] = "DONE",
+    };
+    const char *name = "--";
+    if ((agent->updated_at || agent->source[0] || agent->title[0]) &&
+        (unsigned)agent->state < sizeof(names) / sizeof(names[0])) {
+        name = names[agent->state];
+    }
+    char h5[8], week[8];
+    snprintf(out, size, "%s(5h=%s,w=%s)", name,
+             status_percent(h5, sizeof(h5), quota->h5_valid, quota->h5_pct),
+             status_percent(week, sizeof(week), quota->week_valid, quota->week_pct));
+}
+
+/* 每十秒汇总本地采样和桥接快照。 */
+static void log_status_summary(const desk_hud_snapshot_t *state,
+                               const desk_hud_music_state_t *music, bool battery_ready)
+{
+    char battery[64] = "--", indoor[96] = "--", outdoor[48] = "--";
+    bsp_battery_info_t bat;
+    if (battery_ready && bsp_battery_get_info(&bat) == ESP_OK &&
+        bat.percent >= 0 && bat.percent <= 100) {
+        snprintf(battery, sizeof(battery), "%d mV/%d%% charging=%s",
+                 bat.voltage_mv, bat.percent, bat.charging ? "yes" : "no");
+    }
+    if (state->indoor.valid)
+        snprintf(indoor, sizeof(indoor), "%.1fC/%.0f%%", state->indoor.temp_c, state->indoor.humidity_pct);
+    if (state->weather.valid)
+        snprintf(outdoor, sizeof(outdoor), "%.1fC", state->weather.temp_c);
+    ESP_LOGI(TAG, "%s %s WiFi=%s Bridge=%s BT=%s Battery=%s Indoor=%s Outdoor=%s",
+             state->clock.date, state->clock.time, state->device.wifi_connected ? "ON" : "OFF",
+             state->bridge_online ? "ON" : "OFF", music->connected ? "ON" : "OFF", battery, indoor, outdoor);
+
+    const desk_hud_usage_t *usage = &state->ai_usage;
+    char codex[48], agy[48];
+    format_agent(codex, sizeof(codex), &state->ai_status.codex, &usage->quota.codex);
+    format_agent(agy, sizeof(agy), &state->ai_status.antigravity, &usage->quota.antigravity);
+    ESP_LOGI(TAG, "Codex=%s AGY=%s Today=%.1fM($%.2f) Week=%.1fM($%.2f) Month=%.1fM($%.2f)",
+             codex, agy, (double)usage->today.tokens / 1e6, usage->today.cost_usd,
+             (double)usage->week_total.tokens / 1e6, usage->week_total.cost_usd,
+             (double)usage->month.tokens / 1e6, usage->month.cost_usd);
+
+    char quote[112] = "--", player[2 * DESK_HUD_MUSIC_METADATA_BYTES + 64] = "OFF";
+    for (unsigned i = 0; i < state->market_count && i < DESK_HUD_MARKET_MAX; ++i) {
+        const desk_hud_quote_t *q = &state->market[i];
+        if (q->valid) {
+            snprintf(quote, sizeof(quote), "%s=%.1f(%+.2f%%)", q->symbol, q->price, q->change_pct);
+            break;
+        }
+    }
+    if (music->connected) {
+        snprintf(player, sizeof(player), "%s %s/%s %" PRId64 "/%" PRId64 "s",
+                 music->playing ? "PLAY" : "PAUSE", music->title, music->artist,
+                 music->elapsed_ms / 1000, music->duration_ms / 1000);
+        for (char *p = player; *p; ++p)
+            if (*p == '\r' || *p == '\n') *p = ' ';
+    }
+    const desk_hud_pc_stats_t *pc = &state->pc;
+    char cpu[48], mem[48], disk[48];
+    ESP_LOGI(TAG, "CPU=%s MEM=%s DISK=%s Market=%u %s Music=%s",
+             status_percent(cpu, sizeof(cpu), pc->cpu_valid, pc->cpu_pct),
+             status_percent(mem, sizeof(mem), pc->mem_valid, pc->mem_pct),
+             status_percent(disk, sizeof(disk), pc->disk_valid, pc->disk_pct),
+             (unsigned)state->market_count, quote, player);
+}
+
 static void local_task(void *arg)
 {
     // Wait until network and BLE initialization have finished before polling their state.
@@ -168,8 +247,10 @@ static void local_task(void *arg)
     bool lyrics_refresh = false;
     bool lyrics_waiting = false;
 
+    int64_t now = esp_timer_get_time();
+    int64_t next_status_log = now + 10000000;
     for (;;) {
-        int64_t now = esp_timer_get_time();
+        now = esp_timer_get_time();
         if (desk_hud_network_take_time_sync()) {
             system_synced = true;
             rtc_write_pending = rtc_ready;
@@ -231,6 +312,10 @@ static void local_task(void *arg)
         }
 
         uint32_t presses = button_ready ? bsp_user_button_get_press_count() : 0;
+        if (now >= next_status_log) {
+            log_status_summary(&state, &music, battery_ready);
+            next_status_log = now + 10000000;
+        }
         if ((redraw || music_dirty || presses != handled_presses || desk_hud_network_kline_pending() ||
              desk_hud_network_wifi_pending()) &&
             bsp_display_lock(50)) {
