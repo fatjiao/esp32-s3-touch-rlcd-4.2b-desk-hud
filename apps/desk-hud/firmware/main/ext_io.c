@@ -18,6 +18,10 @@ static bool pwm_ready;
 
 static esp_err_t digital_output(uint8_t gpio, bool high)
 {
+    if (gpio == 43 || gpio == 44) {
+        esp_err_t err = gpio_reset_pin(gpio);
+        if (err != ESP_OK) return err;
+    }
     const gpio_config_t config = {
         .pin_bit_mask = 1ULL << gpio,
         .mode = GPIO_MODE_OUTPUT,
@@ -30,7 +34,6 @@ static esp_err_t digital_output(uint8_t gpio, bool high)
 void desk_hud_ext_io_init(void)
 {
     for (unsigned i = 0; i < DESK_HUD_EXT_IO_COUNT; i++) {
-        if (desk_hud_ext_pins[i] == 1 || desk_hud_ext_pins[i] == 2) continue;
         esp_err_t err = digital_output(desk_hud_ext_pins[i], false);
         if (err != ESP_OK) ESP_LOGE(TAG, "IO%u startup LOW: %s",
                                    desk_hud_ext_pins[i], esp_err_to_name(err));
@@ -68,7 +71,6 @@ static esp_err_t start_adc(unsigned i)
 /* 切换前释放原模式占用的引脚资源，避免 PWM 输出干扰 ADC 采样。 */
 void desk_hud_ext_io_set(uint8_t gpio, desk_hud_io_mode_t mode, uint8_t duty)
 {
-    if (gpio == 1 || gpio == 2) return; /* PM1003 UART */
     unsigned i = 0;
     while (i < DESK_HUD_EXT_IO_COUNT && desk_hud_ext_pins[i] != gpio) i++;
     if (i == DESK_HUD_EXT_IO_COUNT || (unsigned)mode > DESK_HUD_IO_PWM ||
@@ -126,7 +128,6 @@ void desk_hud_ext_io_sample(desk_hud_ext_io_t out[DESK_HUD_EXT_IO_COUNT])
 {
     adc_oneshot_unit_handle_t adc = bsp_battery_adc_handle();
     for (unsigned i = 0; i < 3; i++) {
-        if (desk_hud_ext_pins[i] == 1 || desk_hud_ext_pins[i] == 2) continue;
         if (pins[i].mode != DESK_HUD_IO_ADC) continue;
         int raw, mv;
         pins[i].adc_valid = adc && calibration[i] &&

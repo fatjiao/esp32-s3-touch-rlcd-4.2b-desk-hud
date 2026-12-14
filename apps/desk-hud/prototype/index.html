@@ -329,7 +329,6 @@
   .home-temperature { flex-shrink: 0; font-size: 20px; }
   #indoorTitle { top: 4px; }
   #indoorTitle + .home-reading { top: 23px; }
-  #inPm25 { position: absolute; left: 8px; top: 48px; font-size: 14px; line-height: 18px; }
   .home-outdoor .home-reading { top: 33px; }
   .home-outdoor .home-temperature { font-size: 24px; }
   .home-outdoor .home-reading > :last-child { align-self: flex-start; }
@@ -731,7 +730,11 @@
   .ai-title {top:38px;height:22px;width:316px}.ai-meta {top:72px;height:20px}.ai-meta span+span {display:none}
   .ai-card+.box {height:34px;border-radius:10px}
   .usage-tabs {flex-basis:26px}.quota-card {overflow:hidden;border-radius:10px}
-  .io-row {height:58px;border-radius:10px;grid-template-columns:42px repeat(4,46px) 1fr}.io-row button {height:34px}
+  .page.io-page {padding:6px 8px;gap:6px}
+  .io-power {height:30px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;border:1px solid;border-radius:8px}
+  .io-page #ioRows {gap:4px}
+  .home-pair:has(#inHumidity) {display:flex;flex-direction:column;align-items:flex-start;gap:0}
+  .io-row {min-height:34px;padding:1px 4px;height:34px;border-radius:10px;grid-template-columns:42px repeat(4,46px) 1fr}.io-row button {height:28px}
   .music-page {grid-template-rows:86px 112px 42px}.music-top {grid-template-columns:86px 246px;gap:8px}
   .music-title {width:162px}.music-progress {grid-template-columns:104px 1fr}
   .music-controls {grid-template-columns:52px 56px 104px 56px 52px;gap:5px;margin-top:2px}.music-controls .screen-button {height:42px}
@@ -798,12 +801,11 @@
                   </div>
                 </section>
                 <section class="home-card" aria-labelledby="indoorTitle">
-                  <span class="home-card-title" id="indoorTitle">室内 · 环境</span>
+                  <span class="home-card-title" id="indoorTitle">室内 · SHTC3</span>
                   <div class="home-reading home-pair mono">
                     <span class="home-temperature" id="inTemp">25.5°</span>
                     <span class="home-temperature" id="inHumidity">68%</span>
                   </div>
-                  <span id="inPm25">PM2.5 18 优</span>
                 </section>
               </div>
             </div>
@@ -917,7 +919,7 @@
           </div>
 
           <div class="page io-page">
-            <span class="io-note">3.3V · IO 操作预览</span>
+            <div class="io-power"><span id="ioBat">电池 --</span><span id="ioState">--</span></div>
             <div id="ioRows"></div>
           </div>
 
@@ -1683,7 +1685,7 @@ document.querySelectorAll("[data-light]").forEach(btn => {
 });
 
 const demoRows = [...mktTable.children];
-const demoIds = ["outCity","outTemp","outCondition","outCache","outRange","outHumidity","inTemp","inHumidity","inPm25",
+const demoIds = ["outCity","outTemp","outCondition","outCache","outRange","outHumidity","inTemp","inHumidity",
   "homeAgState","agTag","agTitle","agMeta"];
 const demoValues = demoIds.map(id => el(id).textContent);
 const demoBattery = 86;
@@ -1832,9 +1834,12 @@ setInterval(() => {
   else if (PAGE_NAMES[currentPage] === "MUSIC") renderMusic();
 }, 200);
 
-function renderBattery(percentage, charging) {
+function renderBattery(percentage, charging, mv, usb) {
   const known = Number.isFinite(percentage) && percentage >= 0;
   const level = known ? Math.min(100, Math.round(percentage)) : 0;
+  const valid = known && Number.isFinite(mv);
+  put("ioBat", valid ? `电池 ${mv}mV  ${level}%` : "电池 --");
+  put("ioState", !valid ? "--" : !usb && !charging ? "放电中 · 电池" : level === 100 ? "已满电 · USB" : charging ? "充电中 · USB" : "供电 · USB");
   put("sbBat", known ? `${level}%` : "--");
   el("sbBatBolt").style.display = known && charging ? "" : "none";
   el("sbBatFill").style.width = `${level}%`;
@@ -1876,7 +1881,7 @@ function renderPc(pc = {}) {
 }
 
 const ioModes = ["LOW", "HIGH", "ADC", "PWM"];
-const ext_io = [1, 2, 3, 17].map(gpio => ({gpio, mode: "LOW", pwm_duty_pct: 0, adc_mv: null}));
+const ext_io = [1, 2, 3, 17, 43, 44].map(gpio => ({gpio, mode: "LOW", pwm_duty_pct: 0, adc_mv: null}));
 for (const io of ext_io) {
   const row = document.createElement("div");
   row.className = "io-row mono";
@@ -1887,8 +1892,8 @@ for (const io of ext_io) {
   const buttons = ioModes.map(mode => {
     const button = document.createElement("button");
     button.type = "button";
-    button.disabled = mode === "ADC" && io.gpio === 17;
-    button.textContent = button.disabled ? "NO ADC" : mode;
+    button.disabled = mode === "ADC" && io.gpio > 3;
+    button.textContent = button.disabled ? "无AD" : ({LOW:"低", HIGH:"高"}[mode] || mode);
     button.addEventListener("click", () => {
       if (mode === "PWM") {
         io.pwm_duty_pct = io.mode === mode ? (io.pwm_duty_pct === 75 ? 25 : io.pwm_duty_pct + 25) : 50;
@@ -1904,7 +1909,7 @@ for (const io of ext_io) {
   function render() {
     buttons.forEach((button, index) => button.setAttribute("aria-pressed", ioModes[index] === io.mode));
     reading.textContent = {LOW: "0V", HIGH: "3.3V", ADC: (io.adc_mv ?? "--") + " mV",
-      PWM: io.pwm_duty_pct + "%"}[io.mode];
+      PWM: "PWM " + io.pwm_duty_pct + "%"}[io.mode];
   }
   row.append(reading);
   el("ioRows").append(row);
@@ -1918,7 +1923,7 @@ function restoreDemo() {
   bridgeClock = null;
   updateClock();
   demoIds.forEach((id, i) => put(id, demoValues[i]));
-  renderBattery(demoBattery, true);
+  renderBattery(demoBattery, true, 4070, true);
   for (const key of ["ai", "wifi"]) {
     document.querySelector(`[data-${key}].active`).dispatchEvent(new Event("click"));
   }
@@ -1952,11 +1957,7 @@ function renderLive(s, reconnecting) {
   put("outHumidity", "湿" + humidity(weather.humidity_pct));
   put("inTemp", temperature(indoor.temp_c));
   put("inHumidity", humidity(indoor.humidity_pct));
-  const pm = indoor.pm25_ugm3;
-  const grade = pm <= 35 ? "优" : pm <= 75 ? "良" : pm <= 115 ? "轻度" : pm <= 150 ? "中度" : "重度";
-  put("inPm25", indoor.pm25_valid !== false && Number.isInteger(pm) && pm >= 0 && pm <= 65535
-    ? `PM2.5 ${pm} ${grade}` : "PM2.5 --");
-  renderBattery(device.battery_pct, device.battery_charging);
+  renderBattery(device.battery_valid === false ? null : device.battery_pct, device.battery_charging, device.battery_mv, device.usb_connected);
 
   const active = a => ["RUNNING","WAIT_INPUT"].includes(a.state);
   for (const [prefix, agent, card] of [["codex",ai_status.codex,"cardCodex"],["ag",ai_status.antigravity,"cardAg"]]) {

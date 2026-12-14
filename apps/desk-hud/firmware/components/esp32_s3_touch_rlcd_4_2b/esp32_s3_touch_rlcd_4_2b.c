@@ -189,7 +189,8 @@ static void battery_poll(void *unused)
     static bool trend_charging;
     static int peak_mv;
     bool usb_connected = usb_serial_jtag_is_connected();
-    if (first || usb_connected) {
+    info.usb_connected = usb_connected;
+    if (first) {
         trend_charging = false;
         peak_mv = info.voltage_mv;
     } else if (info.voltage_mv - previous_mv > 35) {

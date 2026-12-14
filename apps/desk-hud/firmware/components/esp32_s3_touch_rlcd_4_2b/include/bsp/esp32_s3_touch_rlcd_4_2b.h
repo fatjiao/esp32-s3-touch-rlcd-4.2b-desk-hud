@@ -105,6 +105,7 @@ i2c_master_bus_handle_t bsp_i2c_get_handle(void);
  * Battery voltage and estimated percentage
  **************************************************************************************************/
 typedef struct {
+    bool usb_connected;
     int voltage_mv;  /* Averaged and smoothed battery-side millivolts. */
     int percent;     /* Voltage estimate 0..100; -1 when unavailable. */
     bool charging; /* USB host or inferred charging. */

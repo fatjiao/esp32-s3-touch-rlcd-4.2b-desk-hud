@@ -41,21 +41,12 @@ typedef struct {
 typedef struct {
     float temp_c, humidity_pct;
     bool valid;
-    uint16_t pm25_ugm3;
-    bool pm25_valid;
 } desk_hud_indoor_t;
-
-static inline const char *desk_hud_pm25_grade(uint16_t value)
-{
-    if (value <= 35) return "优";
-    if (value <= 75) return "良";
-    if (value <= 115) return "轻度";
-    if (value <= 150) return "中度";
-    return "重度";
-}
 
 /* 设备电量与联网状态。 */
 typedef struct {
+    uint16_t battery_mv;
+    bool usb_connected;
     uint8_t battery_pct;
     bool battery_charging;
     bool battery_valid, wifi_connected, wifi_valid;
@@ -185,7 +176,7 @@ typedef struct {
     bool cpu_valid, mem_valid, disk_valid, uptime_valid;
 } desk_hud_pc_stats_t;
 
-#define DESK_HUD_EXT_IO_COUNT 4
+#define DESK_HUD_EXT_IO_COUNT 6
 
 /* 扩展排针的互斥工作模式。 */
 typedef enum {
@@ -200,7 +191,7 @@ typedef struct {
     bool adc_valid;
 } desk_hud_ext_io_t;
 
-static const uint8_t desk_hud_ext_pins[DESK_HUD_EXT_IO_COUNT] = {1, 2, 3, 17};
+static const uint8_t desk_hud_ext_pins[DESK_HUD_EXT_IO_COUNT] = {1, 2, 3, 17, 43, 44};
 
 /* 界面一次更新所用的综合快照。 */
 typedef struct {

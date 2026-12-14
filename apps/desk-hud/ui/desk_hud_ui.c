@@ -159,7 +159,7 @@ static struct {
     lv_obj_t *battery, *battery_fill, *battery_bolt;
     lv_obj_t *clock, *seconds, *date, *weekday, *home_system;
     lv_obj_t *outdoor_title, *outdoor_temp, *outdoor_condition, *outdoor_cache;
-    lv_obj_t *outdoor_range, *outdoor_humidity, *indoor_temp, *indoor_humidity, *indoor_pm25;
+    lv_obj_t *outdoor_range, *outdoor_humidity, *indoor_temp, *indoor_humidity;
     lv_obj_t *home_ai_state[2], *home_quote_symbol[2], *home_quote_change[2];
     lv_obj_t *cards[2], *ai_names[2], *ai_states[2], *titles[2], *updates[2], *bridge;
     lv_obj_t *bridge_sync;
@@ -180,6 +180,7 @@ static struct {
     lv_obj_t *axis[3], *mid_time, *window, *period[2];
     lv_obj_t *wicks[42], *bodies[42];
     lv_obj_t *pc_value[3], *pc_fill[3], *uptime;
+    lv_obj_t *io_battery_val, *io_battery_state;
     lv_obj_t *io_buttons[DESK_HUD_EXT_IO_COUNT][4], *io_readings[DESK_HUD_EXT_IO_COUNT];
     lv_obj_t *wifi_overlay, *wifi_list, *wifi_status, *wifi_entry, *wifi_ssid, *password, *keyboard;
     lv_obj_t *wifi_scan, *wifi_connect;
@@ -381,10 +382,6 @@ static void render_home(void)
         set_text(ui.indoor_humidity, "--%");
     }
 
-    if (d->indoor.pm25_valid)
-        snprintf(text, sizeof(text), "PM2.5 %u %s", (unsigned)d->indoor.pm25_ugm3,
-                 desk_hud_pm25_grade(d->indoor.pm25_ugm3));
-    set_text(ui.indoor_pm25, d->indoor.pm25_valid ? text : "PM2.5 --");
 
     set_text(ui.home_ai_state[0], state_name(d->ai_status.codex.state));
     set_text(ui.home_ai_state[1], state_name(d->ai_status.antigravity.state));
@@ -825,10 +822,6 @@ static void render_io_row(unsigned row)
         invert(ui.io_buttons[row][mode], mode == io->mode);
     }
     lv_obj_t *reading = ui.io_readings[row];
-    if (desk_hud_ext_pins[row] == 1 || desk_hud_ext_pins[row] == 2) {
-        lv_label_set_text(reading, "PM1003");
-        return;
-    }
     switch (io->mode) {
         case DESK_HUD_IO_HIGH: lv_label_set_text(reading, "3.3V"); break;
         case DESK_HUD_IO_ADC:
@@ -836,7 +829,7 @@ static void render_io_row(unsigned row)
             else lv_label_set_text(reading, "-- mV");
             break;
         case DESK_HUD_IO_PWM:
-            lv_label_set_text_fmt(reading, "%u%%", (unsigned)io->pwm_duty_pct);
+            lv_label_set_text_fmt(reading, "PWM %u%%", (unsigned)io->pwm_duty_pct);
             break;
         default: lv_label_set_text(reading, "0V"); break;
     }
@@ -846,7 +839,6 @@ static void select_io(lv_event_t *event)
 {
     uintptr_t index = (uintptr_t)lv_event_get_user_data(event);
     unsigned row = index / 4;
-    if (desk_hud_ext_pins[row] == 1 || desk_hud_ext_pins[row] == 2) return;
     desk_hud_io_mode_t mode = index % 4;
     desk_hud_ext_io_t *io = &ui.data.ext_io[row];
     if (mode == io->mode && mode != DESK_HUD_IO_PWM) return;
@@ -1264,11 +1256,10 @@ static void build_home(lv_obj_t *tile)
 
     lv_obj_t *indoor = box(tile, 214, 122, 134, 70, 2);
     lv_obj_set_style_radius(indoor, 12, 0);
-    home_label(indoor, 8, 4, 118, font_cn, "室内 · 环境");
+    home_label(indoor, 8, 4, 118, font_cn, "室内 · SHTC3");
     ui.indoor_temp = home_label(indoor, 8, 23, 72, font_20, "");
-    ui.indoor_humidity = home_label(indoor, 82, 23, 44, font_20, "");
-    ui.indoor_pm25 = home_label(indoor, 8, 48, 118, font_cn, "");
-    lv_obj_set_style_text_align(ui.indoor_humidity, LV_TEXT_ALIGN_RIGHT, 0);
+    ui.indoor_humidity = home_label(indoor, 8, 44, 118, font_20, "");
+    lv_obj_set_style_text_align(ui.indoor_humidity, LV_TEXT_ALIGN_LEFT, 0);
 
     lv_obj_t *ai = box(tile, 8, 200, 166, 66, 2);
     lv_obj_t *market = box(tile, 182, 200, 166, 66, 2);
@@ -1511,22 +1502,26 @@ static void build_pc(lv_obj_t *tile)
 /* 创建扩展排针页面控件。 */
 static void build_io(lv_obj_t *tile)
 {
+    lv_obj_t *bar = box(tile, 8, 6, 340, 30, 1);
+    lv_obj_set_style_radius(bar, 8, 0);
+    ui.io_battery_val = label(bar, 10, 5, 185, "电池 --");
+    ui.io_battery_state = label(bar, 200, 5, 130, "--");
+    lv_obj_set_style_text_align(ui.io_battery_state, LV_TEXT_ALIGN_RIGHT, 0);
     const char *modes[] = {"低", "高", "ADC", "PWM"};
     for (unsigned row = 0; row < DESK_HUD_EXT_IO_COUNT; row++) {
-        lv_obj_t *card = box(tile, 8, 8 + 66 * row, 340, 58, 2);
+        lv_obj_t *card = box(tile, 8, 42 + 38 * row, 340, 34, 1);
         lv_obj_set_style_radius(card, 10, 0);
-        lv_obj_t *name = label(card, 7, 18, 46, "");
+        lv_obj_t *name = label(card, 7, 6, 46, "");
         lv_label_set_text_fmt(name, "IO%u", (unsigned)desk_hud_ext_pins[row]);
         for (unsigned mode = 0; mode < 4; mode++) {
-            bool disabled = desk_hud_ext_pins[row] == 1 || desk_hud_ext_pins[row] == 2 ||
-                            (desk_hud_ext_pins[row] == 17 && mode == DESK_HUD_IO_ADC);
-            lv_obj_t *button = box(card, 50 + 50 * mode, 10, 46, 34, 1);
-            lv_obj_t *caption = label(button, 0, 7, 44, disabled && desk_hud_ext_pins[row] != 17 ? "--" : disabled ? "无AD" : modes[mode]);
+            bool disabled = row >= 3 && mode == DESK_HUD_IO_ADC;
+            lv_obj_t *button = box(card, 50 + 50 * mode, 2, 46, 28, 1);
+            lv_obj_t *caption = label(button, 0, 3, 44, disabled ? "无AD" : modes[mode]);
             lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
             ui.io_buttons[row][mode] = button;
             if (!disabled) click(button, select_io, row * 4 + mode);
         }
-        ui.io_readings[row] = label(card, 250, 18, 78, "");
+        ui.io_readings[row] = label(card, 250, 6, 78, "");
         lv_obj_set_style_text_align(ui.io_readings[row], LV_TEXT_ALIGN_RIGHT, 0);
     }
 }
@@ -1755,6 +1750,15 @@ void desk_hud_ui_update(const desk_hud_snapshot_t *data)
     if (data->device.battery_valid) {
         lv_label_set_text_fmt(ui.battery, "%u%%", battery_pct);
     } else lv_label_set_text(ui.battery, "--");
+    const desk_hud_device_t *dev = &data->device;
+    const char *state = "--";
+    if (dev->battery_valid) {
+        lv_label_set_text_fmt(ui.io_battery_val, "电池 %umV  %u%%", (unsigned)dev->battery_mv, battery_pct);
+        state = !dev->usb_connected && !dev->battery_charging ? "放电中 · 电池" :
+                battery_pct == 100 ? "已满电 · USB" :
+                dev->battery_charging ? "充电中 · USB" : "供电 · USB";
+    } else lv_label_set_text(ui.io_battery_val, "电池 --");
+    set_text(ui.io_battery_state, state);
     unsigned fill = (BATTERY_FILL_WIDTH * battery_pct + 50) / 100;
     lv_obj_set_width(ui.battery_fill, fill ? fill : 1);
     hide(ui.battery_bolt, !data->device.battery_valid || !data->device.battery_charging);

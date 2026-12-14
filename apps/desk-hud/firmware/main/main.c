@@ -12,7 +12,6 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "ext_io.h"
-#include "pm1003.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
@@ -83,21 +82,14 @@ static bool write_rtc(void)
 /* 读取板载温湿度，更新采样有效标志。 */
 static void update_environment(desk_hud_snapshot_t *state, bool sht_ready, bool battery_ready)
 {
-    static unsigned pm25_failures;
-    uint16_t pm25;
-    if (pm1003_read(&pm25)) {
-        state->indoor.pm25_ugm3 = pm25;
-        state->indoor.pm25_valid = true;
-        pm25_failures = 0;
-    } else if (pm25_failures < 3 && ++pm25_failures == 3) {
-        state->indoor.pm25_valid = false;
-    }
     state->indoor.valid = sht_ready &&
         bsp_sensor_read_environment(&state->indoor.temp_c, &state->indoor.humidity_pct) == ESP_OK;
 
     bsp_battery_info_t battery;
     state->device.battery_valid = battery_ready && bsp_battery_get_info(&battery) == ESP_OK &&
                                   battery.percent >= 0 && battery.percent <= 100;
+    state->device.battery_mv = state->device.battery_valid ? battery.voltage_mv : 0;
+    state->device.usb_connected = state->device.battery_valid && battery.usb_connected;
     state->device.battery_charging = state->device.battery_valid && battery.charging;
     if (state->device.battery_valid) {
         state->device.battery_pct = (uint8_t)battery.percent;
@@ -189,17 +181,13 @@ static void log_status_summary(const desk_hud_snapshot_t *state,
         snprintf(battery, sizeof(battery), "%d mV/%d%% charging=%s",
                  bat.voltage_mv, bat.percent, bat.charging ? "yes" : "no");
     }
-    char pm25[20] = "--";
-    if (state->indoor.pm25_valid)
-        snprintf(pm25, sizeof(pm25), "%u %s", (unsigned)state->indoor.pm25_ugm3,
-                 desk_hud_pm25_grade(state->indoor.pm25_ugm3));
     if (state->indoor.valid)
         snprintf(indoor, sizeof(indoor), "%.1fC/%.0f%%", state->indoor.temp_c, state->indoor.humidity_pct);
     if (state->weather.valid)
         snprintf(outdoor, sizeof(outdoor), "%.1fC", state->weather.temp_c);
-    ESP_LOGI(TAG, "%s %s WiFi=%s Bridge=%s BT=%s Battery=%s Indoor=%s PM2.5=%s Outdoor=%s",
+    ESP_LOGI(TAG, "%s %s WiFi=%s Bridge=%s BT=%s Battery=%s Indoor=%s Outdoor=%s",
              state->clock.date, state->clock.time, state->device.wifi_connected ? "ON" : "OFF",
-             state->bridge_online ? "ON" : "OFF", music->connected ? "ON" : "OFF", battery, indoor, pm25, outdoor);
+             state->bridge_online ? "ON" : "OFF", music->connected ? "ON" : "OFF", battery, indoor, outdoor);
 
     const desk_hud_usage_t *usage = &state->ai_usage;
     char codex[48], agy[48];
@@ -374,7 +362,6 @@ void app_main(void)
     tzset();
 
     desk_hud_ext_io_init();
-    check_peripheral("PM1003 init", pm1003_init());
     static bool battery_ready;
     battery_ready = check_peripheral("Battery init", bsp_battery_init());
 
