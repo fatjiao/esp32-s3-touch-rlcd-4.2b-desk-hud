@@ -24,6 +24,7 @@ class MemoryStatus(ctypes.Structure):
 
 
 def filetime_ticks(value):
+    # FILETIME 的高低两个 DWORD 合并为同一个 64 位累计计数。
     return (value.dwHighDateTime << 32) | value.dwLowDateTime
 
 
@@ -35,6 +36,7 @@ class PCStats:
         self._next = 0
         self._sample = dict.fromkeys(FIELDS)
         self._api = None
+        # 只在 Windows 绑定 kernel32，并声明指针和返回类型以保留 64 位精度。
         if os.name == "nt":
             self._api = ctypes.WinDLL("kernel32")
             self._api.GetSystemTimes.argtypes = [ctypes.POINTER(wintypes.FILETIME)] * 3
@@ -47,6 +49,7 @@ class PCStats:
     def read(self):
         with self._lock:
             now = time.monotonic()
+            # 单调时钟控制一秒采样间隔，多线程共用同一基线；其他平台返回空字段。
             if self._api is not None and now >= self._next:
                 self._sample = self._collect()
                 self._next = now + 1
@@ -58,21 +61,25 @@ class PCStats:
         idle, kernel, user = (wintypes.FILETIME() for _ in range(3))
         if self._api.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
             idle_ticks = filetime_ticks(idle)
+            # 内核累计时间已含空闲时间，和用户时间相加即得到总计数。
             total_ticks = filetime_ticks(kernel) + filetime_ticks(user)
             if self._previous is not None:
                 old_idle, old_total = self._previous
                 elapsed = total_ticks - old_total
+                # 两帧差值为正才计算忙碌比例，首帧或零间隔保留未知。
                 if elapsed > 0:
                     busy = elapsed - (idle_ticks - old_idle)
                     sample["cpu_pct"] = round(max(0, min(100, 100 * busy / elapsed)), 1)
             self._previous = idle_ticks, total_ticks
 
+        # 传入结构体大小，成功后用物理总量减可用量，按 1024 的三次方换算容量。
         mem = MemoryStatus(length=ctypes.sizeof(MemoryStatus))
         if self._api.GlobalMemoryStatusEx(ctypes.byref(mem)) and mem.total_phys:
             used = mem.total_phys - mem.avail_phys
             sample.update(mem_pct=round(100 * used / mem.total_phys, 1),
                           mem_used_gb=round(used / GB, 1), mem_total_gb=round(mem.total_phys / GB, 1))
         try:
+            # 磁盘读取失败只影响磁盘字段，随后仍用开机毫秒数生成运行分钟数。
             disk = shutil.disk_usage("C:\\")
             if disk.total:
                 sample.update(disk_pct=round(100 * disk.used / disk.total, 1),

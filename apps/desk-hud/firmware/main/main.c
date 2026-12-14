@@ -235,6 +235,7 @@ static void set_ext_io(uint8_t gpio, desk_hud_io_mode_t mode, uint8_t duty)
     io_changed = true;
 }
 
+/* 在本地任务中按独立周期处理采样、网络结果与界面刷新。 */
 static void local_task(void *arg)
 {
     // Wait until network and BLE initialization have finished before polling their state.
@@ -275,10 +276,12 @@ static void local_task(void *arg)
             next_clock = 0;
             next_rtc_write = 0;
         }
+        /* SNTP 校时后回写 RTC，失败时延迟 5 秒重试，避免持续占用总线。 */
         if (rtc_write_pending && now >= next_rtc_write) {
             rtc_write_pending = !write_rtc();
             next_rtc_write = now + 5000000;
         }
+        /* 时钟每秒取样；省电首页按分钟判断是否重绘，隐藏秒数后可省去无变化的刷屏。 */
         if (now >= next_clock) {
             uint64_t previous_minute = state.clock.unix_time / 60;
             update_clock(&state.clock, system_synced, rtc_ready);
@@ -287,12 +290,14 @@ static void local_task(void *arg)
             redraw |= !state.device.eco_mode || previous_minute != state.clock.unix_time / 60 ||
                       page != 0;
         }
+        /* 环境数据正常每 5 秒读取，省电时延长到 15 秒，减少共享 I²C 总线唤醒。 */
         if (now >= next_environment) {
             update_environment(&state, sht_ready);
             next_environment = now + (state.device.eco_mode ? 15000000 : 5000000);
             redraw = true;
         }
 
+        /* 每 100 毫秒检查板级缓存，仅在首次或有效性、电量变化时通知 BLE。 */
         if (now >= next_battery) {
             bool valid = state.device.battery_valid;
             uint8_t pct = state.device.battery_pct;
@@ -308,11 +313,13 @@ static void local_task(void *arg)
             redraw = true;
         }
 
+        /* 每 100 毫秒读取播放快照，供进度条和时间轴歌词跟随播放。 */
         if (now >= next_music) {
             desk_hud_music_state_t current;
             ble_music_get_state(&current);
             // NetEase Bluetooth lyrics pack artist/title in Artist and the live line in Title.
             current.live_lyric[0] = '\0';
+            /* 网易云把「艺人/歌名」放在 Artist、实时歌词放在 Title。分隔符两侧都有内容时才拆分，并先保留原 Title。 */
             char *separator = strchr(current.artist, '/');
             if (separator && separator != current.artist && separator[1]) {
                 strcpy(current.live_lyric, current.title);
@@ -340,6 +347,7 @@ static void local_task(void *arg)
         }
 
         uint32_t presses = button_ready ? bsp_user_button_get_press_count() : 0;
+        /* 各模块合并为每 10 秒一条汇总，避免在 20 毫秒任务循环中反复输出。 */
         if (now >= next_status_log) {
             log_status_summary(&state, &music, battery_ready);
             next_status_log = now + 10000000;
@@ -348,6 +356,7 @@ static void local_task(void *arg)
              desk_hud_network_wifi_pending()) &&
             bsp_display_lock(50)) {
             if (presses != handled_presses) last_button = now;
+            /* 按键和触摸都静默 30 秒才允许进入省电；USB、充电趋势或有效电压达到 4040 mV 均会阻止进入。触摸更新时间戳后退出。 */
             bool eco = !state.device.usb_connected && !state.device.battery_charging &&
                        !(state.device.battery_valid && state.device.battery_mv >= 4040) &&
                        now - last_button >= 30000000 &&
@@ -358,8 +367,10 @@ static void local_task(void *arg)
                 redraw = true;
             }
             page = desk_hud_ui_get_page();
+            /* 行情页或图表弹窗使用 1.5 秒请求周期（省电 3 秒），其他页使用 4 秒（省电 15 秒）。 */
             bool market = page == 3 || desk_hud_ui_kline_open();
             desk_hud_network_set_poll_interval_ms(market ? (eco ? 3000 : 1500) : (eco ? 15000 : 4000));
+            /* 仅在扩展页且存在 ADC 通道时转换：正常每秒、省电每 5 秒；其余情况取缓存。 */
             bool adc = page == 5 && desk_hud_ext_io_has_adc();
             if (io_changed || adc != sampling_adc || now - last_io >= (adc ? (eco ? 5000000 : 1000000) : 10000000)) {
                 if (adc) desk_hud_ext_io_sample(state.ext_io);
@@ -406,6 +417,7 @@ static esp_err_t init_nvs(void)
 void app_main(void)
 {
 #ifdef CONFIG_PM_ENABLE
+    /* 允许 DFS 在 80–240 MHz 之间调频，保留任务与外设运行，关闭自动轻睡眠。 */
     const esp_pm_config_t pm = {.max_freq_mhz = 240, .min_freq_mhz = 80, .light_sleep_enable = false};
     ESP_ERROR_CHECK(esp_pm_configure(&pm));
 #endif

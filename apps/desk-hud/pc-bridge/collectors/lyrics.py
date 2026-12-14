@@ -27,6 +27,7 @@ OFFSET = re.compile(r"^\s*\[offset:\s*([+-]?[0-9]{1,9})\]\s*$", re.MULTILINE | r
 # 将 LRC 时间标签转换为定时歌词，跳过没有歌词正文的空行。
 def parse_lrc(lrc):
     lrc = lrc.lstrip("\ufeff")
+    # 整行 offset 标签提供有符号毫秒偏移，缺省为零。
     offset_tag = OFFSET.search(lrc)
     offset = int(offset_tag[1]) if offset_tag else 0
     lines = {}
@@ -34,15 +35,18 @@ def parse_lrc(lrc):
         row = row.strip()
         stamps = []
         end = 0
+        # 从行首连续消费时间标签，同一段正文可对应多个播放时刻。
         while match := STAMP.match(row, end):
             minutes, seconds, fraction = match.groups()
             ms = (int(minutes) * 60 + int(seconds)) * 1000 + int((fraction or "").ljust(3, "0"))
+            # 小数秒先右补为三位毫秒，再加偏移；负值归零，超出无符号 32 位则跳过。
             adjusted = max(0, ms + offset)
             if adjusted <= 0xFFFFFFFF:
                 stamps.append(adjusted)
             end = match.end()
         if stamps:
             text = clip(row[end:].strip(), MAX_LINE_BYTES)
+            # 丢弃纯时间标签或空白正文；同一毫秒后读到的有效正文覆盖前者。
             if not text:
                 continue
             for stamp in stamps:
@@ -51,6 +55,7 @@ def parse_lrc(lrc):
 
 
 def normalized(value):
+    # 统一兼容字符、大小写及连续空白，让搜索候选可直接比较。
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
@@ -67,6 +72,7 @@ def find_song(songs, title, artist):
                    if isinstance(singer, dict) and isinstance(singer.get("name"), str)]
         artist_matches = bool(expected_artist) and (
             expected_artist in singers or expected_artist == " / ".join(singers))
+        # 先比较歌名，再比较歌手；同分保留服务端最先返回的有效歌曲。
         rank = (title_matches, artist_matches)
         if rank > best_rank:
             best_id, best_rank = song["id"], rank
@@ -76,6 +82,7 @@ def find_song(songs, title, artist):
 def _search_lines(title, artist):
     form = urlencode({"s": " ".join(filter(None, (title, artist))), "type": 1, "limit": 3}).encode("ascii")
     headers = {"Content-Type": "application/x-www-form-urlencoded", "Referer": "https://music.163.com/"}
+    # 先查新版搜索再试备用接口，取匹配歌曲的原文 LRC，均无有效行则返回空列表。
     for endpoint in ("cloudsearch/pc", "search/get"):
         try:
             searches = fetch_json(BASE_URL + endpoint, data=form, headers=headers)
@@ -100,6 +107,7 @@ def fetch_lines(title, artist):
     if lines:
         return lines
 
+    # 常规搜索为空时，尝试从蓝牙元数据的歌手字段拆出歌手和歌名。
     artist_part, _, title_part = artist.partition("/")
     artist_part, title_part = artist_part.strip(), title_part.strip()
     if artist_part and title_part:
@@ -109,6 +117,7 @@ def fetch_lines(title, artist):
 
 
 def encode_json(data):
+    # 紧凑编码保留中文，后续预算直接使用实际字节长度。
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
@@ -119,6 +128,7 @@ def encode_lyrics(title, artist, lines):
     separator = b""
     for line in lines:
         encoded = encode_json(line)
+        # 把逗号与结尾两个字节也计入预算，整行放不下即停止，保持 JSON 完整。
         if len(body) + len(separator) + len(encoded) + 2 >= MAX_BYTES:
             break
         body.extend(separator)
@@ -133,6 +143,7 @@ class LyricsCache:
     """Cache compact responses and share concurrent lookups for the same track."""
 
     def __init__(self):
+        # 有序表保存已编码响应，另用 Future 表登记正在查询的曲目。
         self._cache = OrderedDict()
         self._pending = {}
         self._lock = threading.Lock()
@@ -148,9 +159,11 @@ class LyricsCache:
             refresh = pending is None
             if refresh:
                 pending = self._pending[key] = Future()
+        # 只有创建 Future 的线程访问网络，其余线程在锁外等待同一响应。
         if not refresh:
             return pending.result()
 
+        # 预置合法空歌词包，采集失败仍可唤醒等待者并按相同 TTL 缓存。
         body = encode_lyrics(title, artist, [])
         try:
             body = encode_lyrics(title, artist, fetch_lines(title, artist))

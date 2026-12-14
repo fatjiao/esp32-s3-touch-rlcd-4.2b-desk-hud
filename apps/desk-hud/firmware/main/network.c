@@ -46,27 +46,32 @@ static QueueHandle_t wifi_requests;
 static QueueHandle_t wifi_results;
 
 typedef struct {
+    /* 标识这次请求或连接所属的代次，用于区分晚到的旧结果。 */
     unsigned generation;
     desk_hud_bridge_data_t data;
 } bridge_result_t;
 
 typedef struct {
+    /* 标识这次请求或连接所属的代次，用于区分晚到的旧结果。 */
     unsigned generation;
     char symbol[4];
     char interval[4];
 } kline_request_t;
 
 typedef struct {
+    /* 标识这次请求或连接所属的代次，用于区分晚到的旧结果。 */
     unsigned generation;
     desk_hud_kline_t data;
 } kline_result_t;
 
 typedef struct {
+    /* 标识这次请求或连接所属的代次，用于区分晚到的旧结果。 */
     unsigned generation;
     char title[DESK_HUD_MUSIC_METADATA_BYTES], artist[DESK_HUD_MUSIC_METADATA_BYTES];
 } lyrics_request_t;
 
 typedef struct {
+    /* 标识这次请求或连接所属的代次，用于区分晚到的旧结果。 */
     unsigned generation;
     desk_hud_lyrics_t data;
 } lyrics_result_t;
@@ -83,8 +88,11 @@ typedef struct {
 
 typedef struct {
     char *body;
+    /* 正文缓冲区总容量，单位为字节，需要给字符串终止符留空间。 */
     size_t capacity;
+    /* 累计接收的正文字节数，下一块响应从此偏移写入。 */
     size_t length;
+    /* 任意分块超出容量即标记整份响应不可用，避免解析截断的 JSON。 */
     bool overflow;
 } http_response_t;
 
@@ -92,6 +100,7 @@ typedef struct {
 static void network_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
+    /* 获得 IP 才可进行 HTTP 轮询；扫描完成和断开连接另行处理，避免把扫描成功当成联网成功。 */
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *ev = (const ip_event_got_ip_t *)data;
         atomic_store(&connected, true);
@@ -113,6 +122,7 @@ static void network_event(void *arg, esp_event_base_t base, int32_t id, void *da
     }
 }
 
+/* 在。 */
 static void time_synced(struct timeval *tv)
 {
     (void)tv;
@@ -144,6 +154,7 @@ static bool fetch_body(const char *url, int timeout_ms, char *body, size_t capac
         .url = url,
         .timeout_ms = timeout_ms,
         /* 为编码后较长的歌词请求 URL 预留发送空间，避免请求行被截断。 */
+        /* 发送侧预留 1536 字节以容纳请求行和请求头，中文歌名按 UTF-8 字节转义后 URL 会明显变长。 */
         .buffer_size_tx = 1536,
         .disable_auto_redirect = true,
         .event_handler = http_event,
@@ -240,6 +251,7 @@ static bool fetch_lyrics(const lyrics_request_t *request, desk_hud_lyrics_t *out
 }
 
 /* 在后台处理歌词请求，避免 HTTP 等待阻塞界面。 */
+/* 在独立任务中消费歌词请求并发布带代次的结果。 */
 static void lyrics_task(void *arg)
 {
     (void)arg;
@@ -373,6 +385,7 @@ static void finish_scan(desk_hud_wifi_state_t *state, bool success)
 }
 
 /* 在后台执行扫描与连接请求。 */
+/* 串行处理扫描、试连和凭据保存，向界面发布阶段变化。 */
 static void wifi_task(void *arg)
 {
     bool configured = arg != NULL;
@@ -454,6 +467,7 @@ static void wifi_task(void *arg)
 /* 周期性获取桥接快照。 */
 static atomic_uint poll_ms = 4000;
 
+/* 根据页面与省电状态调整快照请求周期，单位毫秒。 */
 void desk_hud_network_set_poll_interval_ms(uint32_t interval_ms)
 {
     if (interval_ms < 1000) interval_ms = 1000;
@@ -461,6 +475,7 @@ void desk_hud_network_set_poll_interval_ms(uint32_t interval_ms)
     atomic_store(&poll_ms, interval_ms);
 }
 
+/* 在网络工作任务中处理重连和定时。 */
 static void network_task(void *arg)
 {
     (void)arg;
@@ -512,6 +527,7 @@ static void network_task(void *arg)
 
 static QueueHandle_t create_result_queue(UBaseType_t item_size)
 {
+    /* 单槽队列保存最新结果，歌词含整块文本与时间索引，优先放入可按字节访问的 PSRAM。 */
     QueueHandle_t queue = xQueueCreateWithCaps(1, item_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (queue) return queue;
 
@@ -519,6 +535,7 @@ static QueueHandle_t create_result_queue(UBaseType_t item_size)
 }
 
 /* 初始化无线网络及后台请求任务。 */
+/* 初始化。 */
 esp_err_t desk_hud_network_start(void)
 {
     wifi_credentials_t credentials;
@@ -540,6 +557,7 @@ esp_err_t desk_hud_network_start(void)
         ESP_RETURN_ON_ERROR(configure_station(&credentials), TAG, "STA config");
     }
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "STA start");
+    /* 采用最大 modem 省电模式，允许 STA 在监听间隔内关闭射频，以响应延迟换取更低待机功耗。 */
     ESP_RETURN_ON_ERROR(esp_wifi_set_ps(WIFI_PS_MAX_MODEM), TAG, "modem power save");
 
     bridge_queue = create_result_queue(sizeof(bridge_result_t));
@@ -581,16 +599,19 @@ esp_err_t desk_hud_network_start(void)
     return ESP_ERR_NO_MEM;
 }
 
+/* 查询网络任务记录的连接状态。 */
 bool desk_hud_network_connected(void)
 {
     return atomic_load(&connected);
 }
 
+/* 消费一次。 */
 bool desk_hud_network_take_time_sync(void)
 {
     return atomic_exchange(&time_sync_pending, false);
 }
 
+/* 获取最新桥接结果供本地任务合并。 */
 bool desk_hud_network_read_bridge(desk_hud_bridge_data_t *out)
 {
     static bridge_result_t result;
@@ -603,6 +624,7 @@ bool desk_hud_network_read_bridge(desk_hud_bridge_data_t *out)
     return true;
 }
 
+/* 提交标的与周期，供后台异步请求蜡烛。 */
 bool desk_hud_network_request_kline(const char *symbol, const char *interval)
 {
     if (!interval || (strcmp(interval, "5m") && strcmp(interval, "1d"))) return false;
@@ -621,11 +643,13 @@ bool desk_hud_network_request_kline(const char *symbol, const char *interval)
     return false;
 }
 
+/* 查询是否有行情结果等待界面处理。 */
 bool desk_hud_network_kline_pending(void)
 {
     return kline_results && uxQueueMessagesWaiting(kline_results) > 0;
 }
 
+/* 取回当前请求的图表数据。 */
 bool desk_hud_network_read_kline(desk_hud_kline_t *out)
 {
     #ifdef ESP_PLATFORM
@@ -640,12 +664,14 @@ bool desk_hud_network_read_kline(desk_hud_kline_t *out)
     return true;
 }
 
+/* 向配网任务投递扫描请求。 */
 bool desk_hud_network_scan_wifi(void)
 {
     wifi_request_t request = {.scan = true};
     return atomic_load(&network_ready) && xQueueSend(wifi_requests, &request, 0) == pdTRUE;
 }
 
+/* 提交选中的。 */
 bool desk_hud_network_connect_wifi(const char *ssid, const char *password)
 {
     if (!atomic_load(&network_ready) || !ssid[0] || strlen(ssid) > DESK_HUD_WIFI_SSID_BYTES ||
@@ -656,16 +682,19 @@ bool desk_hud_network_connect_wifi(const char *ssid, const char *password)
     return xQueueSend(wifi_requests, &request, 0) == pdTRUE;
 }
 
+/* 查询是否有配网状态等待消费。 */
 bool desk_hud_network_wifi_pending(void)
 {
     return wifi_results && uxQueueMessagesWaiting(wifi_results) > 0;
 }
 
+/* 获取后台发布的配网阶段及扫描结果。 */
 bool desk_hud_network_read_wifi(desk_hud_wifi_state_t *out)
 {
     return wifi_results && xQueueReceive(wifi_results, out, 0) == pdTRUE;
 }
 
+/* 用当前曲名和艺人投递歌词查询。 */
 bool desk_hud_network_request_lyrics(const char *title, const char *artist)
 {
     if (!lyrics_requests || !title[0] || strlen(title) >= DESK_HUD_MUSIC_METADATA_BYTES ||
@@ -676,6 +705,7 @@ bool desk_hud_network_request_lyrics(const char *title, const char *artist)
     return xQueueOverwrite(lyrics_requests, &request) == pdTRUE;
 }
 
+/* 获取与当前请求匹配的歌词结果。 */
 bool desk_hud_network_read_lyrics(desk_hud_lyrics_t *out)
 {
     static lyrics_result_t result;

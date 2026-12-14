@@ -7,9 +7,13 @@
 
 /* The application initializes default NVS before starting the BLE host. */
 /* 初始化 NimBLE 主机及媒体控制服务。 */
+/* 启动。 */
 esp_err_t ble_music_init(void);
+/* 复制媒体快照，并按距上次通知的时间插值播放进度。 */
 void ble_music_get_state(desk_hud_music_state_t *out);
+/* 向蓝牙主机投递媒体操作。 */
 void ble_music_command(desk_hud_music_command_t command);
+/* 将电池百分比及有效性同步到蓝牙服务。 */
 void ble_music_set_battery(uint8_t percent, bool valid);
 
 #endif

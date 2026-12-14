@@ -105,6 +105,7 @@ static struct {
 
 static struct {
     bool watch_service_changed;
+    /* 服务起止句柄限定特征搜索范围；通知值句柄和 CCCD 分别用于辨认通知及开启订阅。 */
     uint16_t service_start, service_end, notify_handle, dsc_end, cccd;
 } discovery;
 
@@ -116,8 +117,10 @@ static uint8_t battery_level;
 
 void ble_store_config_init(void);
 
+/* 复制媒体快照，并按距上次通知的时间插值播放进度。 */
 void ble_music_get_state(desk_hud_music_state_t *out)
 {
+    /* 保存与播放快照配套的更新时间（微秒），两次 AMS 通知之间据此估算当前位置。 */
     int64_t updated_us;
     double rate;
     portENTER_CRITICAL(&state_lock);
@@ -132,6 +135,7 @@ void ble_music_get_state(desk_hud_music_state_t *out)
     }
 }
 
+/* 将电池百分比及有效性同步到蓝牙服务。 */
 void ble_music_set_battery(uint8_t percent, bool valid)
 {
     portENTER_CRITICAL(&state_lock);
@@ -149,6 +153,7 @@ static void clear_music(bool connected)
 }
 
 /* Keep only complete UTF-8 characters in the fixed-size model. */
+/* 将字符串结束位置退到完整。 */
 static void utf8_terminate(char *value, size_t length)
 {
     size_t pos = 0;
@@ -171,6 +176,7 @@ static void utf8_terminate(char *value, size_t length)
 }
 
 /* 将 AMS 实体属性更新映射为播放器或曲目信息。 */
+/* 把对应实体字段应用到播放状态或曲目元数据。 */
 static void apply_ams_field(enum ams_field field, char *text, size_t len)
 {
     utf8_terminate(text, len);
@@ -300,7 +306,9 @@ static const struct ble_gatt_svc_def services[] = {
     {0},
 };
 
+/* 串行推进待处理的。 */
 static void ams_continue(void);
+/* 从对端服务发现开始建立。 */
 static void discover_peer(bool service_changed);
 
 static int ams_long_read_cb(uint16_t conn, const struct ble_gatt_error *error,
@@ -341,6 +349,7 @@ static int ams_select_field_cb(uint16_t conn, const struct ble_gatt_error *error
     return 0;
 }
 
+/* 串行推进待处理的。 */
 static void ams_continue(void)
 {
     if (!encrypted || ams.busy) {
@@ -371,6 +380,7 @@ static void ams_continue(void)
 }
 
 /* 处理手机推送的 AMS 属性变化。 */
+/* 解析。 */
 static void receive_ams_update(const struct os_mbuf *om)
 {
     uint8_t header[3];
@@ -447,6 +457,7 @@ static void discovery_done(void)
     }
 }
 
+/* 在通知订阅完成后继续配置媒体属性。 */
 static int subscribe_cb(uint16_t conn, const struct ble_gatt_error *error, struct ble_gatt_attr *attr, void *arg)
 {
     if (conn != connection || !encrypted) {
@@ -467,6 +478,7 @@ static int subscribe_cb(uint16_t conn, const struct ble_gatt_error *error, struc
     return 0;
 }
 
+/* 在通知特征的描述符中定位。 */
 static int descriptor_cb(uint16_t conn, const struct ble_gatt_error *error,
                          uint16_t value_handle, const struct ble_gatt_dsc *desc, void *arg)
 {
@@ -489,6 +501,7 @@ static int descriptor_cb(uint16_t conn, const struct ble_gatt_error *error,
     return 0;
 }
 
+/* 按。 */
 static int characteristic_cb(uint16_t conn, const struct ble_gatt_error *error,
                              const struct ble_gatt_chr *chr, void *arg)
 {
@@ -522,6 +535,7 @@ static int characteristic_cb(uint16_t conn, const struct ble_gatt_error *error,
     return 0;
 }
 
+/* 处理服务发现结果，确定后续特征搜索的句柄范围。 */
 static int service_cb(uint16_t conn, const struct ble_gatt_error *error,
                       const struct ble_gatt_svc *service, void *arg)
 {
@@ -543,6 +557,7 @@ static int service_cb(uint16_t conn, const struct ble_gatt_error *error,
 }
 
 /* 查找远端媒体服务及其 GATT 特征。 */
+/* 从对端服务发现开始建立。 */
 static void discover_peer(bool service_changed)
 {
     discovery.watch_service_changed = service_changed;
@@ -596,6 +611,7 @@ static void dispatch_commands(struct ble_npl_event *event)
     }
 }
 
+/* 向蓝牙主机投递媒体操作。 */
 void ble_music_command(desk_hud_music_command_t command)
 {
     if ((unsigned)command < sizeof(hid_masks) && command_queue &&
@@ -606,9 +622,11 @@ void ble_music_command(desk_hud_music_command_t command)
 
 static int gap_event(struct ble_gap_event *event, void *arg);
 
+/* 在。 */
 static void advertise(void)
 {
     const ble_uuid16_t hid = BLE_UUID16_INIT(HID_SERVICE_UUID);
+    /* 传统主广播上限 31 字节：标志 3、完整设备名 fatjiao DeskHUD 16、HID UUID 4、外观 4，共 27 字节（含字段头）。 */
     struct ble_hs_adv_fields fields = {
         .flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP,
         .name = (const uint8_t *)device_name,
@@ -620,6 +638,7 @@ static void advertise(void)
         .appearance = BLE_SVC_GAP_APPEARANCE_GEN_HID,
         .appearance_is_present = 1,
     };
+    /* 128 位 AMS 服务请求 UUID 单独占 18 字节，放到扫描响应，避免主广播超长。 */
     struct ble_hs_adv_fields scan_response = {
         .sol_uuids128 = &ams_service_uuid,
         .sol_num_uuids128 = 1,
@@ -738,6 +757,7 @@ static void host_task(void *arg)
 }
 
 /* 初始化 NimBLE 主机及媒体控制服务。 */
+/* 启动。 */
 esp_err_t ble_music_init(void)
 {
     if (command_queue != NULL) {

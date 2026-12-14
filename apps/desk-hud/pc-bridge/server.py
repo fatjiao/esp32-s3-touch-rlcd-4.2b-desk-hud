@@ -20,6 +20,7 @@ MAX_SNAPSHOT_BYTES = 4096
 
 
 def load_config(path):
+    # 示例文件提供默认值，用户文件按顶层键覆盖，兼容带 BOM 的配置。
     config = json.loads((HERE / "config.example.json").read_text(encoding="utf-8"))
     if path.exists():
         config.update(json.loads(path.read_text(encoding="utf-8-sig")))
@@ -29,6 +30,7 @@ def load_config(path):
 # 按配置持有采集器和状态覆盖项，供多个 HTTP 请求共享。
 class Bridge:
     def __init__(self, config):
+        # 每个服务实例共享这些缓存，避免每个 HTTP 线程各自启动采集进程。
         self.usage_path = Path(os.path.expandvars(config["ccusage_out_dir"])).expanduser()
         self.usage_live = ai_usage.usage_cache(config.get("ccusage_exe"))
         self.quota_live = quota.quota_cache()
@@ -37,6 +39,7 @@ class Bridge:
         self.state_path = Path(os.path.expandvars(config["codex_state_db"])).expanduser()
         self.weather = weather.weather_cache(ai_status.clip(config["city"], 32),
                                              ai_status.clip(config["city_zh"], 32))
+        # 按首次出现的顺序去重，再限制标的数量，快照沿用此顺序。
         watchlist = list(dict.fromkeys(
             ai_status.clip(market.normalize_symbol(s), 12) for s in config["watchlist"] if s.strip()))
         self.watchlist = watchlist[:market.MAX_QUOTES]
@@ -50,6 +53,7 @@ class Bridge:
         self.lock = threading.Lock()
 
     def set_status(self, payload):
+        # 先校验请求，再持锁新增或移除覆盖项；无效请求不会留下半更新状态。
         agent, status = ai_status.override(payload)
         with self.lock:
             if status is None:
@@ -59,6 +63,7 @@ class Bridge:
         return dict(agent=agent, status=status)
 
     def latest_sina_quote(self, symbol):
+        # 批次和单行都新鲜时可直接补最后一根蜡烛，否则单独查询，失败返回空值。
         if self.sina and symbol in self.watchlist:
             rows = self.sina.read()
             quote = rows["rows"][symbol]
@@ -77,9 +82,11 @@ class Bridge:
             "antigravity": ai_status.collect_antigravity(),
         }
         with self.lock:
+            # 只在合并覆盖项时持锁，数据库和行情读取在临界区外执行。
             status.update(self.overrides)
         sina = self.sina.read() if self.sina else {"rows": {}, "stale": False}
         quotes = {s: cache.read() for s, cache in self.yahoo.items()}
+        # 只要整批请求或该行解析失败，客户端看到的报价就带过期标记。
         quotes.update({s: {**row, "stale": row["stale"] or sina["stale"]}
                        for s, row in sina["rows"].items()})
         return dict(
@@ -97,6 +104,7 @@ class Bridge:
         )
 
     def health(self):
+        # 健康接口从同一份快照提取来源与新鲜度，便于定位降级的采集器。
         snap = self.snapshot()
         return dict(status="ok", collectors=dict(
             ai_usage=snap["ai_usage"]["source"],
@@ -107,6 +115,7 @@ class Bridge:
 
 
 def encode_json(data):
+    # 保留中文并使用紧凑分隔符，返回可直接计量长度的 UTF-8 字节串。
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
@@ -114,18 +123,21 @@ def encode_json(data):
 def encode_kline(data):
     body = encode_json(data)
     while len(body) >= kline.MAX_BYTES:
+        # 每次删除最旧一根并重新编码，等于预算也继续裁剪，保留最近的连续区间。
         data["candles"] = data["candles"][1:]
         body = encode_json(data)
     return body
 
 
 def make_server(config):
+    # 监听线程派生的各请求处理器引用同一个 Bridge。
     bridge = Bridge(config)
 
     class Handler(BaseHTTPRequestHandler):
         def respond(self, code, body, content_type="application/json; charset=utf-8"):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
+            # HTTP 长度取编码后的字节数，预览 HTML 与 JSON 共用此发送流程。
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -135,6 +147,7 @@ def make_server(config):
             url = urlsplit(self.path)
             path = url.path
             if path == "/api/v1/snapshot":
+                # 整包超限先缩短各行趋势，再次超限返回 500，避免发送残缺 JSON。
                 snapshot = bridge.snapshot()
                 body = encode_json(snapshot)
                 if len(body) >= MAX_SNAPSHOT_BYTES:
@@ -149,6 +162,7 @@ def make_server(config):
             elif path == "/api/v1/kline":
                 try:
                     query = parse_qs(url.query, keep_blank_values=True, max_num_fields=12)
+                    # 单元素解包同时拒绝缺失或重复的标的，再按已注册周期和根数范围校验。
                     symbol, = query.get("symbol", [])
                     interval, = query.get("interval", ["5m"])
                     raw_limit, = query.get("limit", [str(kline.MAX_CANDLES)])
@@ -162,6 +176,7 @@ def make_server(config):
             elif path == "/api/v1/lyrics":
                 try:
                     query = parse_qs(url.query, keep_blank_values=True, max_num_fields=12)
+                    # 歌名必填，歌手可省；按 UTF-8 字节数和控制字符校验两项元数据。
                     title, = query.get("title", [])
                     artist, = query.get("artist", [""])
                     title, artist = title.strip(), artist.strip()
@@ -177,6 +192,7 @@ def make_server(config):
             elif path == "/api/v1/health":
                 self.respond(200, encode_json(bridge.health()))
             elif path == "/":
+                # 根路径直接读取固定预览文件，以 HTML 类型发送给浏览器。
                 self.respond(200, PREVIEW.read_bytes(), "text/html; charset=utf-8")
             else:
                 self.respond(404, b'{"error":"not found"}')
@@ -189,6 +205,7 @@ def make_server(config):
                 self.respond(415, b'{"error":"expected application/json"}')
                 return
             try:
+                # 状态覆盖接口限制正文长度与读取时间，解析或校验错误统一返回 400。
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 2048:
                     raise ValueError("invalid body length")
@@ -201,6 +218,7 @@ def make_server(config):
 
     class Server(ThreadingHTTPServer):
         def service_actions(self):
+            # 服务循环顺带触发到期刷新，即使没有快照请求也可更新额度。
             bridge.quota_live["antigravity"].read()
 
     return Server((config["host"], config["port"]), Handler)
@@ -213,6 +231,7 @@ def main():
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
     config = load_config(args.config)
+    # 仅用显式传入的监听地址或端口覆盖配置文件。
     config.update({key: getattr(args, key) for key in ("host", "port") if getattr(args, key) is not None})
     with make_server(config) as server:
         host, port = server.server_address

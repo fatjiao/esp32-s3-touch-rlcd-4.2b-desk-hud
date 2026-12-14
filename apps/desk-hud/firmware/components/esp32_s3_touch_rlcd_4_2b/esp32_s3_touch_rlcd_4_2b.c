@@ -131,12 +131,14 @@ static adc_cali_handle_t battery_calibration;
 static esp_timer_handle_t battery_timer;
 static portMUX_TYPE battery_lock = portMUX_INITIALIZER_UNLOCKED;
 static bsp_battery_info_t battery_cache;
+/* 最近一次有效电池样本的单调时间戳，读取方据此识别过期缓存。 */
 static int64_t battery_updated_us;
 /* Only the timer callback accesses the accumulator and filter. */
 static int battery_sum_mv, battery_samples, battery_filtered_q4;
 static bool battery_read_error;
 
 /* 按电池电压分段估算剩余容量，4.05 V 对应曲线高端。 */
+/* 在相邻电压锚点间分段插值估算电量。 */
 static int battery_estimate_percent(int voltage_mv)
 {
     static const struct { int mv, pct; } curve[] = {
@@ -155,6 +157,7 @@ static int battery_estimate_percent(int voltage_mv)
 }
 
 /* 结合电池采样与 USB 状态估算充电指示，板上没有独立充电状态脚。 */
+/* 周期采集分压电压并滤波，根据持续的电压趋势估计充电状态。 */
 static void battery_poll(void *unused)
 {
     (void)unused;
@@ -288,6 +291,7 @@ static esp_lcd_panel_handle_t panel_handle = NULL;
 static esp_lcd_panel_io_handle_t io_handle = NULL;
 static uint8_t lvgl_i1_fb[BSP_LCD_H_RES * BSP_LCD_V_RES / 8 + 8];
 static uint8_t st7305_tx_fb[BSP_LCD_H_RES * BSP_LCD_V_RES / 8];
+/* 以源字节中的像素对、局部行号和源字节值查表，得到该行对面板目标字节的位贡献。 */
 static uint8_t st7305_pair_lut[4][4][256];
 static uint16_t st7305_src_byte_x[BSP_LCD_H_RES / 2];
 static uint16_t st7305_src_row_offset[BSP_LCD_V_RES / 4][4];
@@ -1179,6 +1183,7 @@ static void bsp_display_flush(lv_display_t *disp, const lv_area_t *area, uint8_t
 
             for (uint8_t local_y = 0; local_y < 4; local_y++) {
                 const uint8_t src_byte = src[st7305_src_row_offset[block_y][local_y] + src_byte_x];
+                /* 将各局部行的查表结果按位合并，热路径无需逐个提取并搬移黑白像素。 */
                 out |= st7305_pair_lut[pair_in_byte][local_y][src_byte];
             }
 
@@ -1354,6 +1359,7 @@ static lv_display_t *bsp_display_lcd_init(void)
     lv_display_t *display = lv_display_create(BSP_LCD_H_RES, BSP_LCD_V_RES);
     BSP_NULL_CHECK(display, NULL);
     lv_display_set_color_format(display, LV_COLOR_FORMAT_I1);
+    /* DIRECT 模式使用一块整帧 I1 缓冲，LVGL 在最终坐标处绘制；提交面板前再转换为 ST7305 位序。 */
     lv_display_set_buffers(display, lvgl_i1_fb, NULL, sizeof(lvgl_i1_fb), LV_DISPLAY_RENDER_MODE_DIRECT);
     bsp_display_st7305_lut_init();
     lv_display_set_flush_cb(display, bsp_display_flush);
@@ -1367,6 +1373,7 @@ static lv_display_t *bsp_display_lcd_init(void)
 }
 
 static lv_indev_read_cb_t original_touch_read;
+/* 最近一次触摸的单调时间（微秒），供输入轮询调速和主循环退出省电使用。 */
 static int64_t last_touch_us;
 
 /* Both the reader and local_task access this timestamp under the display lock. */
@@ -1375,6 +1382,7 @@ int64_t bsp_touch_get_last_activity_us(void)
     return last_touch_us;
 }
 
+/* 在。 */
 static void read_touch(lv_indev_t *indev, lv_indev_data_t *data)
 {
     original_touch_read(indev, data);

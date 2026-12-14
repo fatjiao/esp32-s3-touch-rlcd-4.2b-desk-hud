@@ -19,22 +19,26 @@ CODEX_QUOTA_TTL = 20
 
 
 def empty_quota_windows() -> dict[str, int | float | None]:
+    # 短窗与周窗各有剩余百分比及重置时间，未知值保留为空。
     return {"h5_pct": None, "week_pct": None, "h5_reset_at": None, "week_reset_at": None}
 
 
 def _number(value: object) -> int | float | None:
+    # 只接受整数或有限浮点数，避免布尔值被当作额度。
     if type(value) is int or (type(value) is float and math.isfinite(value)):
         return value
     return None
 
 
 def _percent(value: int | float) -> int:
+    # 统一将比例限制在 0 至 100，再取整供 HUD 显示。
     return round(max(0, min(100, value)))
 
 
 def _reset_time(value: object) -> float | None:
     if isinstance(value, str):
         try:
+            # 解析 ISO 时间；无时区时按 UTC 解释，非法值回退为空。
             reset = datetime.fromisoformat(value.replace("Z", "+00:00"))
             if reset.tzinfo is None:
                 reset = reset.replace(tzinfo=timezone.utc)
@@ -47,6 +51,7 @@ def _reset_time(value: object) -> float | None:
 def _countdown(reset_at: int | float | None, now: float) -> str:
     if reset_at is None:
         return ""
+    # 剩余时间向下取整到分钟，过大的天数不在屏幕上显示。
     minutes = max(0, int(reset_at) - int(now)) // 60
     days, minutes = divmod(minutes, 24 * 60)
     hours, minutes = divmod(minutes, 60)
@@ -65,6 +70,7 @@ def snapshot_windows(cached: dict) -> dict[str, int | str | None]:
     result = {}
     for key in ("h5", "week"):
         reset = cached.get(f"{key}_reset_at")
+        # 每次生成快照都检查到期时间，到期即显示 100% 并清空倒计时，缓存本身不变。
         expired = reset is not None and now >= reset
         result[f"{key}_pct"] = 100 if expired else cached.get(f"{key}_pct")
         result[f"{key}_reset"] = "" if expired else _countdown(reset, now)
@@ -77,6 +83,7 @@ def parse_codex_quota(limits: dict) -> dict[str, int | float | None]:
         window = limits.get(name)
         if not isinstance(window, dict):
             continue
+        # 兼容 RPC 驼峰键与日志下划线键，按时长归类，不依赖窗口排列顺序。
         minutes = _number(window.get("window_minutes", window.get("windowDurationMins")))
         used = _number(window.get("used_percent", window.get("usedPercent")))
         if minutes is None:
@@ -88,6 +95,7 @@ def parse_codex_quota(limits: dict) -> dict[str, int | float | None]:
         else:
             continue
         if used is not None:
+            # Codex 报告已使用百分比，展示字段是剩余百分比。
             result[f"{key}_pct"] = _percent(100 - used)
         reset_at = _number(window.get("resets_at", window.get("resetsAt")))
         if reset_at is not None:
@@ -104,8 +112,10 @@ def _latest_codex_limits(path: Path) -> dict:
             position -= size
             stream.seek(position)
             lines = (stream.read(size) + partial).split(b"\n")
+            # 从文件尾每次向前最多 64 KiB，块首残行留待与前一块拼接。
             partial = lines.pop(0) if position else b""
             for line in reversed(lines):
+                # 先按字段名筛掉无关行，再验证 JSON 结构，逆序命中的首条即最近记录。
                 if b'"rate_limits"' not in line:
                     continue
                 try:
@@ -120,6 +130,7 @@ def _latest_codex_limits(path: Path) -> dict:
 
 
 def _codex_cli() -> str | None:
+    # 优先环境变量和 PATH，Windows 还尝试扩展目录及用户安装目录。
     configured = os.environ.get("CODEX_CLI")
     if configured and Path(configured).is_file():
         return configured
@@ -145,6 +156,7 @@ def collect_codex_quota_rpc(executable: str | None = None) -> dict | None:
             stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ) as process:
+            # 读取管道可能阻塞，后台线程拆行解析，调用线程只在队列上限时等待。
             replies = queue.Queue()
 
             def read_replies():
@@ -157,6 +169,7 @@ def collect_codex_quota_rpc(executable: str | None = None) -> dict | None:
                         if isinstance(reply, dict) and reply.get("id") in (1, 2):
                             replies.put(reply)
                 finally:
+                    # 管道关闭时放入哨兵，使等待者能立即结束此次查询。
                     replies.put({})
 
             reader = threading.Thread(target=read_replies, daemon=True)
@@ -164,18 +177,22 @@ def collect_codex_quota_rpc(executable: str | None = None) -> dict | None:
             deadline = time.monotonic() + 8
 
             def receive():
+                # 握手和实际读取共享八秒截止时间，每次只等待剩余时长。
                 return replies.get(timeout=max(0, deadline - time.monotonic()))
 
             def send(method, params, **fields):
+                # 每条 JSON-RPC 消息独占一行并立即刷新管道；通知省略 id。
                 message = dict(jsonrpc="2.0", method=method, params=params, **fields)
                 process.stdin.write(json.dumps(message) + "\n")
                 process.stdin.flush()
 
             try:
+                # 先发 id=1 的初始化请求，收到结果后发送 initialized 通知。
                 send("initialize", {"clientInfo": {"name": "desk-hud", "version": "1.0"}}, id=1)
                 if "result" not in receive():
                     return None
                 send("initialized", {})
+                # 用 id=2 请求账户额度，核对响应编号，再兼容两种结果布局。
                 send("account/rateLimits/read", {}, id=2)
                 reply = receive()
                 if reply.get("id") != 2:
@@ -188,6 +205,7 @@ def collect_codex_quota_rpc(executable: str | None = None) -> dict | None:
                 if quota["h5_pct"] is not None or quota["week_pct"] is not None:
                     return quota
             finally:
+                # 即使提前返回或队列超时也终止子进程，一秒后仍存活则强杀并回收。
                 process.terminate()
                 try:
                     process.wait(timeout=1)
@@ -206,6 +224,7 @@ def collect_codex_quota(sessions_dir: Path) -> dict[str, int | float | None] | N
     if live and (live.get("h5_pct") is not None or live.get("week_pct") is not None):
         return live
     try:
+        # 实时结果无可用百分比时，按修改时间从新到旧尝试会话日志。
         sessions = sorted(sessions_dir.rglob("*.jsonl"),
                           key=lambda path: path.stat().st_mtime_ns, reverse=True)
         for path in sessions:
@@ -228,6 +247,7 @@ def parse_antigravity_quota(doc: object) -> dict[str, int | float | None]:
     groups = [group for group in groups if isinstance(group, dict)]
     if not groups:
         return result
+    # 优先 Gemini Models 组，缺失时取第一个有效组；未知窗口跳过。
     group = next((group for group in groups if group.get("name") == "Gemini Models"), groups[0])
     buckets = group.get("buckets")
     if not isinstance(buckets, list):
@@ -242,6 +262,7 @@ def parse_antigravity_quota(doc: object) -> dict[str, int | float | None]:
             key = "week"
         else:
             continue
+        # CLI 给出剩余比例，乘百后与 RPC 的展示单位对齐。
         remaining = _number(bucket.get("remaining_fraction"))
         if remaining is not None:
             result[f"{key}_pct"] = _percent(remaining * 100)
@@ -252,6 +273,7 @@ def parse_antigravity_quota(doc: object) -> dict[str, int | float | None]:
 
 
 def _antigravity_cli() -> str | None:
+    # 先检查用户安装路径，再在 PATH 中查找 agy。
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
         installed = Path(local_app_data) / "agy" / "bin" / "agy.exe"
@@ -264,6 +286,7 @@ def _agy_document(stdout: str) -> object:
     try:
         return json.loads(stdout)
     except json.JSONDecodeError:
+        # 输出夹有提示文字时，从每个左花括号尝试解析首个完整对象。
         decoder = json.JSONDecoder()
         for index, char in enumerate(stdout):
             if char == "{":
@@ -279,6 +302,7 @@ def collect_antigravity_quota() -> dict[str, int | float | None] | None:
     executable = _antigravity_cli()
     if not executable:
         return None
+    # 每次调用最多等 25 秒；异常或无有效字段时隔半秒再试一次。
     for attempt in range(2):
         try:
             process = subprocess.run(
@@ -308,6 +332,7 @@ def quota_cache() -> dict[str, RemoteCache]:
         latest = collect_antigravity_quota()
         if latest is None:
             return None
+        # 部分成功时只覆盖有值字段，避免单个缺失窗口擦掉上次数据。
         previous.update({key: value for key, value in latest.items() if value is not None})
         return previous.copy()
 

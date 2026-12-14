@@ -14,8 +14,11 @@ typedef struct {
 } desk_hud_bridge_data_t;
 
 /* 从桥接响应提取各页面共用的快照字段。 */
+/* 将桥接。 */
 bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out);
 /* 将行情响应转换为有界蜡烛数组。 */
+/* 确认标的和全部蜡烛合法后返回整批行情。 */
 bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_kline_t *out);
 /* 将歌词整理为时间戳和正文偏移索引。 */
+/* 校验歌词行序、容量和文本后建立毫秒索引。 */
 bool desk_hud_bridge_parse_lyrics(const char *json, desk_hud_lyrics_t *out);

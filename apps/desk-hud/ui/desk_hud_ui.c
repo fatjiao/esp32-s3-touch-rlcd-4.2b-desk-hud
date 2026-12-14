@@ -178,14 +178,17 @@ static struct {
     int start;
     bool daily;
     lv_obj_t *axis[3], *mid_time, *window, *period[2];
+    /* 每个可见槽各用一个影线和一个实体对象，窗口平移时复用这 42 对对象。 */
     lv_obj_t *wicks[42], *bodies[42];
     lv_obj_t *pc_value[3], *pc_fill[3], *uptime;
+    /* 值标签显示电池读数，状态标签显示电源状态，两者位于排针行上方。 */
     lv_obj_t *io_battery_val, *io_battery_state;
     lv_obj_t *io_buttons[DESK_HUD_EXT_IO_COUNT][4], *io_readings[DESK_HUD_EXT_IO_COUNT];
     lv_obj_t *wifi_overlay, *wifi_list, *wifi_status, *wifi_entry, *wifi_ssid, *password, *keyboard;
     lv_obj_t *wifi_scan, *wifi_connect;
     lv_obj_t *wifi_rows[DESK_HUD_WIFI_MAX_APS], *wifi_names[DESK_HUD_WIFI_MAX_APS];
     lv_obj_t *wifi_signal[DESK_HUD_WIFI_MAX_APS];
+    /* 曲目信息与三行歌词独立持有控件，播放位置变化时可原位更新。 */
     lv_obj_t *music_title, *music_artist, *music_status, *music_progress, *music_lines[3];
     lv_obj_t *music_needle, *music_time, *music_play_caption;
     desk_hud_ext_io_cb_t io_callback;
@@ -207,12 +210,14 @@ EXT_RAM_BSS_ATTR
 #endif
 static desk_hud_lyrics_t music_lyrics;
 
+/* 反转黑白样式。 */
 static void invert(lv_obj_t *obj, bool inverted)
 {
     lv_obj_set_style_bg_color(obj, inverted ? lv_color_black() : lv_color_white(), 0);
     lv_obj_set_style_text_color(obj, inverted ? lv_color_white() : lv_color_black(), 0);
 }
 
+/* 处理页面滑动手势。 */
 static void page_gesture(lv_event_t *event)
 {
     (void)event;
@@ -229,12 +234,14 @@ static void page_gesture(lv_event_t *event)
 }
 
 /* 用重复的 64×64 黑白网点表现明暗层次，适配单色像素。 */
+/* 用黑白网点覆盖率模拟灰阶。 */
 static void set_halftone(lv_obj_t *obj)
 {
     lv_obj_set_style_bg_image_src(obj, &halftone_image, 0);
     lv_obj_set_style_bg_image_tiled(obj, true, 0);
 }
 
+/* 创建按像素定位的容器。 */
 static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, int border)
 {
     lv_obj_t *obj = lv_obj_create(parent);
@@ -250,6 +257,7 @@ static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, int border)
     return obj;
 }
 
+/* 创建定宽文字标签。 */
 static lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, const char *text)
 {
     lv_obj_t *obj = lv_label_create(parent);
@@ -261,18 +269,21 @@ static lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, const char *text)
     return obj;
 }
 
+/* 绑定点击事件。 */
 static void click(lv_obj_t *obj, lv_event_cb_t callback, uintptr_t value)
 {
     lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(obj, callback, LV_EVENT_CLICKED, (void *)value);
 }
 
+/* 切换控件可见性。 */
 static void hide(lv_obj_t *obj, bool hidden)
 {
     if (hidden) lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
 }
 
+/* 将按钮与其标题和点击回调关联。 */
 static lv_obj_t *action(lv_obj_t *parent, int x, int y, int w, int h, const char *text,
                         lv_event_cb_t callback, uintptr_t value)
 {
@@ -298,6 +309,7 @@ static const char *state_name(desk_hud_ai_state_t state)
     }
 }
 
+/* 判断代理是否处于活动状态。 */
 static bool active(desk_hud_ai_state_t state)
 {
     return state == DESK_HUD_RUNNING || state == DESK_HUD_WAIT_INPUT;
@@ -647,6 +659,7 @@ static void show_detail_status(const char *text)
     lv_label_set_text(ui.detail_range, "高 --   低 --");
 }
 
+/* 将价格映射到由上至下递增的像素坐标。 */
 static int candle_y(float price, float low, float high)
 {
     if (high == low) return KLINE_PLOT_HEIGHT / 2;
@@ -660,8 +673,10 @@ static const char *chart_interval(void)
 }
 
 /* 将可见区间的蜡烛映射到图表坐标。 */
+/* 以可见蜡烛的高低价重算纵轴及图元位置。 */
 static void draw_window(void)
 {
+    /* 每窗最多 42 根。价格纵轴和影线只使用当前窗口数据，较短序列的多余控件在下方隐藏。 */
     size_t count = ui.chart.count < 42 ? ui.chart.count : 42;
     const desk_hud_kline_candle_t *candles = ui.chart.candles + ui.start;
     float low = candles[0].l, high = candles[0].h;
@@ -705,6 +720,7 @@ static void draw_window(void)
     hide(ui.plot, false);
 }
 
+/* 在显示锁内更新图表并选择最新一窗。 */
 void desk_hud_ui_set_kline(const desk_hud_kline_t *chart)
 {
     if (!chart || !detail_shows(chart->symbol) || strcmp(chart->interval, chart_interval())) return;
@@ -713,11 +729,13 @@ void desk_hud_ui_set_kline(const desk_hud_kline_t *chart)
         return;
     }
     ui.chart = *chart;
+    /* 初次打开从最新一窗开始；不足一窗时从序列首项绘制。 */
     ui.start = chart->count > 42 ? chart->count - 42 : 0;
     draw_window();
 }
 
 /* 根据拖动距离平移可见蜡烛窗口，浏览已获取的历史数据。 */
+/* 按手势或按钮输入平移行情窗口。 */
 static void pan_chart(lv_event_t *event)
 {
     if (ui.chart.count <= 42) return;
@@ -747,10 +765,12 @@ static void pan_chart(lv_event_t *event)
         lv_indev_wait_release(lv_indev_active());
         older = dir == LV_DIR_RIGHT;
     }
+    /* 每次前后移动 14 根并限制起始下标，连续窗口保留重叠部分方便对照。 */
     ui.start = LV_CLAMP(0, ui.start + (older ? -14 : 14), (int)ui.chart.count - 42);
     draw_window();
 }
 
+/* 将请求失败反馈给对应的图表弹窗。 */
 void desk_hud_ui_set_kline_error(const char *symbol, const char *interval)
 {
     if (detail_shows(symbol) && !strcmp(interval, chart_interval())) show_detail_status("K线数据暂不可用");
@@ -874,6 +894,7 @@ static void tile_changed(lv_event_t *event)
 }
 
 /* 切换目标页。ST7305 无 TE 同步，关闭过渡动画可减少中间帧撕裂。 */
+/* 跳到选定页面。 */
 static void jump(lv_event_t *event)
 {
     desk_hud_ui_set_page((uintptr_t)lv_event_get_user_data(event));
@@ -1143,6 +1164,7 @@ static void build_wifi(void)
     lv_obj_set_style_bg_opa(ui.wifi_list, LV_OPA_COVER, LV_PART_SCROLLBAR);
     lv_obj_set_style_width(ui.wifi_list, 3, LV_PART_SCROLLBAR);
     for (unsigned i = 0; i < DESK_HUD_WIFI_MAX_APS; i++) {
+        /* 扫描结果使用列表内的相对坐标，滚动列表时上方连接按钮保持原位。 */
         lv_obj_t *row = box(ui.wifi_list, 0, i * WIFI_ROW_HEIGHT, 374, WIFI_ROW_HEIGHT - 2, 1);
         ui.wifi_rows[i] = row;
         ui.wifi_names[i] = label(row, 7, 8, 246, "");
@@ -1223,6 +1245,7 @@ static void build_home(lv_obj_t *tile)
     font_24 = &lv_font_montserrat_24;
 #endif
     const lv_font_t *font_clock = DESK_HUD_FONT_CLOCK;
+    /* 左侧 198×184 像素留给时钟，右侧上下排列室外天气和室内读数，底部两卡显示代理与行情摘要。 */
     lv_obj_t *clock = box(tile, 8, 8, 198, 184, 0);
     lv_obj_set_style_radius(clock, 12, 0);
     invert(clock, true);
@@ -1287,6 +1310,7 @@ static void build_ai(lv_obj_t *tile)
 {
     const char *names[] = {"CODEX", "ANTIGRAVITY"};
     for (unsigned i = 0; i < 2; i++) {
+        /* 两张代理卡片按 112 像素间距排列，底部保留桥接状态区。 */
         lv_obj_t *card = ui.cards[i] = box(tile, 8, 8 + 112 * i, 340, 104, 2);
         lv_obj_set_style_radius(card, 10, 0);
         ui.ai_names[i] = label(card, 9, 8, 220, names[i]);
@@ -1317,6 +1341,7 @@ static void build_quota(lv_obj_t *view)
     const char *names[] = {"CODEX", "ANTIGRAVITY"};
     const char *periods[] = {"5h 剩余", "周 剩余"};
     for (unsigned i = 0; i < 2; i++) {
+        /* 两列各宽 166 像素，水平步距 174 像素，中间留出 8 像素分隔。 */
         lv_obj_t *card = box(view, 8 + 174 * i, 0, 166, 188, 2);
         lv_obj_set_style_radius(card, 10, 0);
         lv_obj_t *head = box(card, 0, 0, 162, 24, 0);
@@ -1399,6 +1424,7 @@ static void build_token_stats(lv_obj_t *view)
         invert(ui.usage_share_fill[i], true);
     }
 
+    /* 上方并排展示用量与占比，下方 340 像素宽的区域容纳七天柱图。 */
     lv_obj_t *chart = box(view, 8, 100, 340, 126, 2);
         lv_obj_set_style_radius(chart, 10, 0);
     label(chart, 8, 4, 166, "近 7 天用量");
@@ -1429,6 +1455,7 @@ static void build_market(lv_obj_t *tile)
 {
     label(tile, 10, 3, 336, "实时期货 · 买一/卖一 · 点按看5mK线");
     for (unsigned i = 0; i < DESK_HUD_MARKET_MAX; i++) {
+        /* 每行占 35 像素，32 像素行高之外的留白用于辨别相邻报价。 */
         lv_obj_t *row = ui.rows[i] = box(tile, 8, 23 + i * 35, 340, 32, 2);
         lv_obj_set_style_radius(row, 10, 0);
         ui.symbols[i] = label(row, 8, 4, 68, "");
@@ -1446,6 +1473,7 @@ static void build_market(lv_obj_t *tile)
     lv_obj_remove_flag(ui.overlay, LV_OBJ_FLAG_GESTURE_BUBBLE);
     ui.detail_title = label(ui.overlay, 8, 13, 40, "");
     ui.detail_price = label(ui.overlay, 48, 13, 178, "");
+    /* 详情框使用弹窗坐标，上方留给标的与价格，下方留给周期及窗口操作。 */
     lv_obj_t *frame = box(ui.overlay, 8, 42, 384, 208, 2);
     lv_obj_set_style_radius(frame, 8, 0);
     ui.plot = box(frame, 2, 1, 376, 202, 0);
@@ -1488,6 +1516,7 @@ static void build_pc(lv_obj_t *tile)
 {
     const char *names[] = {"CPU 占用", "内存占用", "C 盘空间"};
     for (unsigned i = 0; i < 3; i++) {
+        /* 每项资源占 74 像素，数值和用量条放在同一卡片内。 */
         lv_obj_t *row = box(tile, 8, 8 + 74 * i, 340, 66, 2);
         lv_obj_set_style_radius(row, 10, 0);
         label(row, 9, 5, 105, names[i]);
@@ -1503,6 +1532,7 @@ static void build_pc(lv_obj_t *tile)
 /* 创建扩展排针页面控件。 */
 static void build_io(lv_obj_t *tile)
 {
+    /* 顶端 30 像素高的状态栏显示电池读数，六行排针从 y=42 开始，避免与状态栏重叠。 */
     lv_obj_t *bar = box(tile, 8, 6, 340, 30, 1);
     lv_obj_set_style_radius(bar, 8, 0);
     ui.io_battery_val = label(bar, 10, 5, 185, "电池 --");
@@ -1573,6 +1603,7 @@ static void build_music(lv_obj_t *tile)
 
     lv_obj_t *lyric_card = box(tile, 8, 102, 340, 112, 0);
     lv_obj_set_style_radius(lyric_card, 14, 0);
+    /* 三行歌词的纵坐标相对歌词卡片固定，滚动时替换上一句、当前句和下一句。 */
     const int lyric_y[] = {12, 42, 80};
     for (int i = 0; i < 3; i++) {
         lv_obj_t *line = ui.music_lines[i] = label(lyric_card, 8, lyric_y[i], 324, "");
@@ -1620,6 +1651,7 @@ static void root_deleted(lv_event_t *event)
 }
 
 /* 创建页面对象并绑定交互事件。 */
+/* 在显示锁内建立根控件、七个页面与导航。 */
 void desk_hud_ui_init(lv_obj_t *parent)
 {
     if (!parent) return;
@@ -1741,6 +1773,7 @@ void desk_hud_ui_init(lv_obj_t *parent)
 }
 
 /* 按最新快照更新各页显示。 */
+/* 在显示锁内把设备快照同步到页面控件。 */
 void desk_hud_ui_update(const desk_hud_snapshot_t *data)
 {
     if (!ui.root || !data) return;
@@ -1773,40 +1806,48 @@ void desk_hud_ui_update(const desk_hud_snapshot_t *data)
     for (unsigned i = 0; i < DESK_HUD_EXT_IO_COUNT; i++) render_io_row(i);
 }
 
+/* 直接定位指定磁贴以避免逐帧滑动。 */
 void desk_hud_ui_set_page(uint8_t page)
 {
     if (!ui.root || page >= PAGE_COUNT) return;
     lv_obj_update_layout(ui.view);
+    /* 直接定位目标页，省去单色屏逐帧刷出滑动中间位置时的画面割裂。 */
     lv_tileview_set_tile_by_index(ui.view, 0, page, LV_ANIM_OFF);
     page_marker(page);
 }
 
+/* 处理按键导航并切到下一页面。 */
 void desk_hud_ui_next_page(void)
 {
     desk_hud_ui_set_page((ui.page + 1) % PAGE_COUNT);
 }
 
+/* 返回当前页索引供采样和联网策略使用。 */
 uint8_t desk_hud_ui_get_page(void)
 {
     return ui.page;
 }
 
+/* 注册界面选择排针模式时调用的固件入口。 */
 void desk_hud_ui_set_ext_io_cb(desk_hud_ext_io_cb_t callback)
 {
     ui.io_callback = callback;
 }
 
+/* 注册请求标的及周期的异步入口。 */
 void desk_hud_ui_set_kline_request_cb(desk_hud_kline_request_cb_t callback)
 {
     ui.kline_callback = callback;
 }
 
+/* 注册扫描和连接回调供配网弹窗使用。 */
 void desk_hud_ui_set_wifi_callbacks(desk_hud_wifi_scan_cb_t scan, desk_hud_wifi_connect_cb_t connect)
 {
     ui.wifi_scan_callback = scan;
     ui.wifi_connect_callback = connect;
 }
 
+/* 在显示锁内更新配网弹窗状态。 */
 void desk_hud_ui_set_wifi(const desk_hud_wifi_state_t *state)
 {
     if (!ui.root || !state) return;
@@ -1825,11 +1866,13 @@ void desk_hud_ui_set_wifi(const desk_hud_wifi_state_t *state)
     if (!lv_obj_has_flag(ui.wifi_overlay, LV_OBJ_FLAG_HIDDEN)) render_wifi();
 }
 
+/* 注册播放控制键的固件回调。 */
 void desk_hud_ui_set_music_command_cb(desk_hud_music_command_cb_t callback)
 {
     ui.music_callback = callback;
 }
 
+/* 将播放进度和可选的新歌词同步到音乐页。 */
 void desk_hud_ui_set_music(const desk_hud_music_state_t *state, const desk_hud_lyrics_t *lyrics, bool loading)
 {
     if (!ui.root || !state) return;
@@ -1844,6 +1887,7 @@ void desk_hud_ui_set_music(const desk_hud_music_state_t *state, const desk_hud_l
     if (ui.page == MUSIC_PAGE) render_music();
 }
 
+/* 查询行情详情是否打开以调整轮询周期。 */
 bool desk_hud_ui_kline_open(void)
 {
     return ui.overlay && !lv_obj_has_flag(ui.overlay, LV_OBJ_FLAG_HIDDEN);

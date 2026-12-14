@@ -10,6 +10,7 @@
 
 #define FIELD(object, key) cJSON_GetObjectItemCaseSensitive((object), (key))
 
+/* 提取。 */
 static double number(const cJSON *value)
 {
     return cJSON_IsNumber(value) && isfinite(value->valuedouble) ? value->valuedouble : 0;
@@ -25,18 +26,21 @@ static bool read_float(const cJSON *value, float *out)
     return true;
 }
 
+/* 转换统计计数。 */
 static uint64_t count(const cJSON *value)
 {
     double n = number(value);
     return n >= 0 && n < 0x1p64 ? (uint64_t)n : 0;
 }
 
+/* 将比例转换为整数百分比。 */
 static uint8_t percent(const cJSON *value)
 {
     double n = number(value);
     return n >= 0 && n <= 100 ? (uint8_t)n : 0;
 }
 
+/* 有界复制。 */
 static void copy_string(char *out, size_t capacity, const cJSON *value)
 {
     const char *src = cJSON_GetStringValue(value);
@@ -184,6 +188,7 @@ static void read_pc(const cJSON *data, desk_hud_pc_stats_t *out)
 }
 
 /* 从桥接响应提取各页面共用的快照字段。 */
+/* 将桥接。 */
 bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out)
 {
     cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
@@ -219,9 +224,11 @@ bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out)
     return valid;
 }
 
+/* 校验单根蜡烛的时间标签与价格区间。 */
 static bool read_candle(const cJSON *item, bool daily, desk_hud_kline_candle_t *out)
 {
     const char *time = cJSON_GetStringValue(FIELD(item, "t"));
+    /* 日线接受 MM-DD 并核对月、日范围，分时线接受 HH:MM；四个价格均须可读，最高与最低必须包住开、收盘价。 */
     if (!time || strlen(time) != 5 || time[2] != (daily ? '-' : ':') ||
         time[0] < '0' || time[0] > '2' || time[1] < '0' || time[1] > '9' ||
         (time[0] == '2' && time[1] > '3') ||
@@ -237,6 +244,7 @@ static bool read_candle(const cJSON *item, bool daily, desk_hud_kline_candle_t *
 }
 
 /* 将行情响应转换为有界蜡烛数组。 */
+/* 确认标的和全部蜡烛合法后返回整批行情。 */
 bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_kline_t *out)
 {
     cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
@@ -245,6 +253,7 @@ bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_
     const cJSON *stale = FIELD(root, "stale");
     const cJSON *candles = FIELD(root, "candles");
     int length = cJSON_GetArraySize(candles);
+    /* 要求响应标的匹配、周期为 5m 或 1d、stale 为布尔值，并将整批数量限制在 1–84。 */
     bool valid = response_symbol && strcmp(response_symbol, symbol) == 0 &&
                  strlen(symbol) < sizeof(out->symbol) && interval && (!strcmp(interval, "5m") || !strcmp(interval, "1d")) &&
                  cJSON_IsBool(stale) && cJSON_IsArray(candles) &&
@@ -254,6 +263,7 @@ bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_
     if (valid) {
         const cJSON *item = NULL;
         cJSON_ArrayForEach(item, candles) {
+            /* 坏蜡烛会使整批失效，清零计数以免展示校验失败前的部分数据。 */
             if (!read_candle(item, !strcmp(interval, "1d"), &out->candles[out->count])) {
                 valid = false;
                 out->count = 0;
@@ -271,6 +281,7 @@ bool desk_hud_bridge_parse_kline(const char *json, const char *symbol, desk_hud_
 }
 
 /* 将歌词整理为时间戳和正文偏移索引。 */
+/* 校验歌词行序、容量和文本后建立毫秒索引。 */
 bool desk_hud_bridge_parse_lyrics(const char *json, desk_hud_lyrics_t *out)
 {
     cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
@@ -286,6 +297,7 @@ bool desk_hud_bridge_parse_lyrics(const char *json, desk_hud_lyrics_t *out)
         double ms = number(timestamp);
         const char *text = cJSON_GetStringValue(FIELD(line, "text"));
         size_t length = text ? strlen(text) + 1 : 0;
+        /* 时间戳须为 uint32 范围内的整数毫秒且不倒退。文本不能为空，行表和含终止符的正文必须同时装得下。 */
         if (!cJSON_IsNumber(timestamp) || !isfinite(timestamp->valuedouble) ||
             ms < 0 || ms > UINT32_MAX || (double)(uint32_t)ms != ms || length < 2 ||
             out->count == DESK_HUD_LYRICS_MAX_LINES || length > sizeof(out->text) - used ||
@@ -295,6 +307,7 @@ bool desk_hud_bridge_parse_lyrics(const char *json, desk_hud_lyrics_t *out)
             break;
         }
         out->ms[out->count] = (uint32_t)ms;
+        /* 索引存正文池的字节偏移；每行连同终止符复制，UI 可直接定位并读取该行。 */
         out->offset[out->count++] = (uint16_t)used;
         memcpy(out->text + used, text, length);
         used += length;
