@@ -1366,6 +1366,29 @@ static lv_display_t *bsp_display_lcd_init(void)
     return display;
 }
 
+static lv_indev_read_cb_t original_touch_read;
+static int64_t last_touch_us;
+
+/* Both the reader and local_task access this timestamp under the display lock. */
+int64_t bsp_touch_get_last_activity_us(void)
+{
+    return last_touch_us;
+}
+
+static void read_touch(lv_indev_t *indev, lv_indev_data_t *data)
+{
+    original_touch_read(indev, data);
+    int64_t now = esp_timer_get_time();
+    if (data->state == LV_INDEV_STATE_PRESSED) last_touch_us = now;
+    lv_timer_t *timer = lv_indev_get_read_timer(indev);
+    uint32_t period = now - last_touch_us < 10000000 ? 10 : 80;
+    static uint32_t current_period = 10;
+    if (timer && current_period != period) {
+        lv_timer_set_period(timer, period);
+        current_period = period;
+    }
+}
+
 static lv_indev_t *bsp_display_indev_init(lv_display_t *disp)
 {
     BSP_ERROR_CHECK_RETURN_NULL(bsp_touch_new(NULL, &tp));
@@ -1380,6 +1403,9 @@ static lv_indev_t *bsp_display_indev_init(lv_display_t *disp)
     if (indev) {
         lv_timer_t *timer = lv_indev_get_read_timer(indev);
         if (timer) lv_timer_set_period(timer, 10);
+        original_touch_read = lv_indev_get_read_cb(indev);
+        last_touch_us = esp_timer_get_time();
+        lv_indev_set_read_cb(indev, read_touch);
         lv_indev_set_gesture_min_velocity(indev, 1);
         lv_indev_set_gesture_min_distance(indev, 18);
     }

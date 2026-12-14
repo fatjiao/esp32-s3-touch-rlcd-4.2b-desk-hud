@@ -49,6 +49,7 @@ typedef struct {
     bool usb_connected;
     uint8_t battery_pct;
     bool battery_charging;
+    bool eco_mode;
     bool battery_valid, wifi_connected, wifi_valid;
 } desk_hud_device_t;
 

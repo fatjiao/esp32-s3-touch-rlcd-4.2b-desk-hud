@@ -33,6 +33,7 @@ void desk_hud_ui_init(lv_obj_t *parent);
 /* 按最新快照更新各页显示。 */
 void desk_hud_ui_update(const desk_hud_snapshot_t *data);
 void desk_hud_ui_set_page(uint8_t page);
+bool desk_hud_ui_kline_open(void);
 void desk_hud_ui_next_page(void);
 uint8_t desk_hud_ui_get_page(void);
 

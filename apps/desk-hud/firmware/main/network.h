@@ -6,6 +6,7 @@
 
 /* 初始化无线网络及后台请求任务。 */
 esp_err_t desk_hud_network_start(void);
+void desk_hud_network_set_poll_interval_ms(uint32_t interval_ms);
 bool desk_hud_network_connected(void);
 bool desk_hud_network_take_time_sync(void);
 bool desk_hud_network_read_bridge(desk_hud_bridge_data_t *out);

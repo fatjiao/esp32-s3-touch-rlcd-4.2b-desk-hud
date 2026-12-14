@@ -137,3 +137,15 @@ void desk_hud_ext_io_sample(desk_hud_ext_io_t out[DESK_HUD_EXT_IO_COUNT])
     }
     memcpy(out, pins, sizeof(pins));
 }
+
+bool desk_hud_ext_io_has_adc(void)
+{
+    for (unsigned i = 0; i < DESK_HUD_EXT_IO_COUNT; ++i)
+        if (pins[i].mode == DESK_HUD_IO_ADC) return true;
+    return false;
+}
+
+void desk_hud_ext_io_cached(desk_hud_ext_io_t out[DESK_HUD_EXT_IO_COUNT])
+{
+    memcpy(out, pins, sizeof(pins));
+}

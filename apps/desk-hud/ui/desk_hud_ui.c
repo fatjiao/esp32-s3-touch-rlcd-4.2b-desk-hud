@@ -340,7 +340,8 @@ static void render_home(void)
     char text[64];
     snprintf(text, sizeof(text), "%.5s", time);
     set_text(ui.clock, text);
-    set_text(ui.seconds, time + 5);
+    hide(ui.seconds, d->device.eco_mode);
+    if (!d->device.eco_mode) set_text(ui.seconds, time + 5);
     set_text(ui.date, d->clock.date[0] ? d->clock.date : "---- -- --");
     set_text(ui.weekday, d->clock.date[0] && d->clock.weekday < 7 ? weekdays[d->clock.weekday] : "--");
 
@@ -1754,7 +1755,8 @@ void desk_hud_ui_update(const desk_hud_snapshot_t *data)
     const char *state = "--";
     if (dev->battery_valid) {
         lv_label_set_text_fmt(ui.io_battery_val, "电池 %umV  %u%%", (unsigned)dev->battery_mv, battery_pct);
-        state = !dev->usb_connected && !dev->battery_charging ? "放电中 · 电池" :
+        state = dev->eco_mode ? "省电 · 电池" :
+                !dev->usb_connected && !dev->battery_charging ? "放电中 · 电池" :
                 battery_pct == 100 ? "已满电 · USB" :
                 dev->battery_charging ? "充电中 · USB" : "供电 · USB";
     } else lv_label_set_text(ui.io_battery_val, "电池 --");
@@ -1840,4 +1842,9 @@ void desk_hud_ui_set_music(const desk_hud_music_state_t *state, const desk_hud_l
     ui.music_data = *state;
     ui.lyrics_loading = loading;
     if (ui.page == MUSIC_PAGE) render_music();
+}
+
+bool desk_hud_ui_kline_open(void)
+{
+    return ui.overlay && !lv_obj_has_flag(ui.overlay, LV_OBJ_FLAG_HIDDEN);
 }

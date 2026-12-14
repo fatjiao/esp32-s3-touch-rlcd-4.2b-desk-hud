@@ -10,6 +10,7 @@
 #include "desk_hud_ui.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_pm.h"
 #include "esp_timer.h"
 #include "ext_io.h"
 #include "freertos/FreeRTOS.h"
@@ -80,11 +81,15 @@ static bool write_rtc(void)
 }
 
 /* 读取板载温湿度，更新采样有效标志。 */
-static void update_environment(desk_hud_snapshot_t *state, bool sht_ready, bool battery_ready)
+static void update_environment(desk_hud_snapshot_t *state, bool sht_ready)
 {
     state->indoor.valid = sht_ready &&
         bsp_sensor_read_environment(&state->indoor.temp_c, &state->indoor.humidity_pct) == ESP_OK;
 
+}
+
+static void update_battery(desk_hud_snapshot_t *state, bool battery_ready)
+{
     bsp_battery_info_t battery;
     state->device.battery_valid = battery_ready && bsp_battery_get_info(&battery) == ESP_OK &&
                                   battery.percent >= 0 && battery.percent <= 100;
@@ -94,7 +99,7 @@ static void update_environment(desk_hud_snapshot_t *state, bool sht_ready, bool 
     if (state->device.battery_valid) {
         state->device.battery_pct = (uint8_t)battery.percent;
     }
-    ble_music_set_battery(state->device.battery_pct, state->device.battery_valid);
+
 }
 
 /* 合并桥接结果，供页面读取。 */
@@ -222,6 +227,14 @@ static void log_status_summary(const desk_hud_snapshot_t *state,
              (unsigned)state->market_count, quote, player);
 }
 
+/* The UI callback and sampler both hold the LVGL lock. */
+static bool io_changed;
+static void set_ext_io(uint8_t gpio, desk_hud_io_mode_t mode, uint8_t duty)
+{
+    desk_hud_ext_io_set(gpio, mode, duty);
+    io_changed = true;
+}
+
 static void local_task(void *arg)
 {
     // Wait until network and BLE initialization have finished before polling their state.
@@ -239,7 +252,10 @@ static void local_task(void *arg)
     bool rtc_write_pending = false;
     bool redraw = true;
     int64_t next_clock = 0;
-    int64_t next_environment = 0;
+    int64_t next_environment = 0, last_button = esp_timer_get_time(), last_io = -10000000;
+    int64_t next_battery = 0;
+    uint8_t page = 0;
+    bool sampling_adc = false;
     int64_t next_rtc_write = 0;
     int64_t next_music = 0;
     desk_hud_music_state_t music = {0};
@@ -264,17 +280,27 @@ static void local_task(void *arg)
             next_rtc_write = now + 5000000;
         }
         if (now >= next_clock) {
+            uint64_t previous_minute = state.clock.unix_time / 60;
             update_clock(&state.clock, system_synced, rtc_ready);
             update_bridge(&state);
             next_clock = now + 1000000;
-            redraw = true;
+            redraw |= !state.device.eco_mode || previous_minute != state.clock.unix_time / 60 ||
+                      page != 0;
         }
         if (now >= next_environment) {
-            update_environment(&state, sht_ready, battery_ready);
-            next_environment = now + 5000000;
+            update_environment(&state, sht_ready);
+            next_environment = now + (state.device.eco_mode ? 15000000 : 5000000);
             redraw = true;
         }
 
+        if (now >= next_battery) {
+            bool valid = state.device.battery_valid;
+            uint8_t pct = state.device.battery_pct;
+            update_battery(&state, battery_ready);
+            if (!next_battery || valid != state.device.battery_valid || pct != state.device.battery_pct)
+                ble_music_set_battery(state.device.battery_pct, state.device.battery_valid);
+            next_battery = now + 100000;
+        }
         bool wifi = desk_hud_network_connected();
         if (wifi != state.device.wifi_connected) {
             state.device.wifi_connected = wifi;
@@ -321,8 +347,29 @@ static void local_task(void *arg)
         if ((redraw || music_dirty || presses != handled_presses || desk_hud_network_kline_pending() ||
              desk_hud_network_wifi_pending()) &&
             bsp_display_lock(50)) {
+            if (presses != handled_presses) last_button = now;
+            bool eco = !state.device.usb_connected && !state.device.battery_charging &&
+                       !(state.device.battery_valid && state.device.battery_mv >= 4040) &&
+                       now - last_button >= 30000000 &&
+                       now - bsp_touch_get_last_activity_us() >= 30000000;
+            if (eco != state.device.eco_mode) {
+                state.device.eco_mode = eco;
+                next_environment = next_clock = 0;
+                redraw = true;
+            }
+            page = desk_hud_ui_get_page();
+            bool market = page == 3 || desk_hud_ui_kline_open();
+            desk_hud_network_set_poll_interval_ms(market ? (eco ? 3000 : 1500) : (eco ? 15000 : 4000));
+            bool adc = page == 5 && desk_hud_ext_io_has_adc();
+            if (io_changed || adc != sampling_adc || now - last_io >= (adc ? (eco ? 5000000 : 1000000) : 10000000)) {
+                if (adc) desk_hud_ext_io_sample(state.ext_io);
+                else desk_hud_ext_io_cached(state.ext_io);
+                io_changed = false;
+                sampling_adc = adc;
+                last_io = now;
+                redraw |= page == 5;
+            }
             if (redraw) {
-                desk_hud_ext_io_sample(state.ext_io);
                 desk_hud_ui_update(&state);
                 redraw = false;
             }
@@ -358,6 +405,10 @@ static esp_err_t init_nvs(void)
 /* 初始化板级资源并启动后台任务。 */
 void app_main(void)
 {
+#ifdef CONFIG_PM_ENABLE
+    const esp_pm_config_t pm = {.max_freq_mhz = 240, .min_freq_mhz = 80, .light_sleep_enable = false};
+    ESP_ERROR_CHECK(esp_pm_configure(&pm));
+#endif
     setenv("TZ", CONFIG_DESK_HUD_TZ, 1);
     tzset();
 
@@ -374,7 +425,7 @@ void app_main(void)
         return;
     }
     desk_hud_ui_init(lv_screen_active());
-    desk_hud_ui_set_ext_io_cb(desk_hud_ext_io_set);
+    desk_hud_ui_set_ext_io_cb(set_ext_io);
     desk_hud_ui_set_kline_request_cb(request_kline);
     desk_hud_ui_set_wifi_callbacks(desk_hud_network_scan_wifi, desk_hud_network_connect_wifi);
     desk_hud_ui_set_music_command_cb(ble_music_command);

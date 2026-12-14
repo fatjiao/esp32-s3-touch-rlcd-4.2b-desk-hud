@@ -452,6 +452,15 @@ static void wifi_task(void *arg)
 }
 
 /* 周期性获取桥接快照。 */
+static atomic_uint poll_ms = 4000;
+
+void desk_hud_network_set_poll_interval_ms(uint32_t interval_ms)
+{
+    if (interval_ms < 1000) interval_ms = 1000;
+    if (interval_ms > 30000) interval_ms = 30000;
+    atomic_store(&poll_ms, interval_ms);
+}
+
 static void network_task(void *arg)
 {
     (void)arg;
@@ -459,7 +468,7 @@ static void network_task(void *arg)
     sntp.sync_cb = time_synced;
     bool sntp_started = false;
     bool bridge_was_online = false;
-    int64_t next_poll = 0;
+    int64_t last_poll = -30000000;
     int64_t next_sntp = 0;
     unsigned last_generation = 0;
     static bridge_result_t result;
@@ -469,7 +478,7 @@ static void network_task(void *arg)
         unsigned generation = atomic_load(&link_generation);
         if (generation != last_generation) {
             last_generation = generation;
-            next_poll = 0;
+            last_poll = -30000000;
             bridge_was_online = false;
         }
 
@@ -483,7 +492,7 @@ static void network_task(void *arg)
                 }
             }
 
-            if (now >= next_poll) {
+            if (now - last_poll >= (int64_t)atomic_load(&poll_ms) * 1000) {
                 result.generation = generation;
                 bool online = poll_bridge(&result.data);
                 if (!online) {
@@ -494,7 +503,7 @@ static void network_task(void *arg)
                     bridge_was_online = online;
                 }
                 xQueueOverwrite(bridge_queue, &result);
-                next_poll = now + (int64_t)CONFIG_DESK_HUD_POLL_INTERVAL_MS * 1000;
+                last_poll = now;
             }
         }
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -531,6 +540,7 @@ esp_err_t desk_hud_network_start(void)
         ESP_RETURN_ON_ERROR(configure_station(&credentials), TAG, "STA config");
     }
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "STA start");
+    ESP_RETURN_ON_ERROR(esp_wifi_set_ps(WIFI_PS_MAX_MODEM), TAG, "modem power save");
 
     bridge_queue = create_result_queue(sizeof(bridge_result_t));
     kline_requests = xQueueCreate(1, sizeof(kline_request_t));
