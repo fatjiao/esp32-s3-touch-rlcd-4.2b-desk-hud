@@ -738,6 +738,26 @@
   .music-page {grid-template-rows:86px 112px 42px}.music-top {grid-template-columns:86px 246px;gap:8px}
   .music-title {width:162px}.music-progress {grid-template-columns:104px 1fr}
   .music-controls {grid-template-columns:52px 56px 104px 56px 52px;gap:5px;margin-top:2px}.music-controls .screen-button {height:42px}
+  .io-head {display:grid;grid-template-columns:254px 80px;gap:6px}
+  #ioView,.pin-housing,.pin-notes {border:1px solid black;border-radius:8px;background:white;color:black}
+  #ioView[aria-pressed="true"],.pin.controlled {background:black;color:white}
+  .io-page [hidden] {display:none!important}
+  #ioMap {font:14px/16px SimSun,monospace;white-space:nowrap;height:232px}
+  #ioMap header {display:flex;justify-content:space-between;height:21px}
+  .pin-housing {position:relative;height:164px;border-width:2px;text-align:center}
+  .pin-grid {position:absolute;top:2px;left:6px;display:grid;grid-template-columns:repeat(8,39px);grid-template-rows:15px 60px 54px;column-gap:2px}
+  .pin-housing::after {content:"";position:absolute;top:74px;left:6px;width:328px;border-top:1px solid}
+  .pin {height:54px;position:relative;border-radius:5px;box-shadow:inset 0 0 0 1px black}
+  .pin:nth-child(8n+1) {box-shadow:inset 0 0 0 2px black}
+  .pin span,.pin i {position:absolute;inset:2px 0 auto}
+  .pin span:nth-child(2) {top:18px}
+  .pin i {inset:39px auto auto 14px;width:11px;height:11px;border:1px solid}
+  .pin i::after {content:"";position:absolute;inset:2px;background:currentColor}
+  .pin:nth-child(n+17) span {top:18px}
+  .pin:nth-child(n+17) span:nth-child(2) {top:34px}
+  .pin:nth-child(n+17) i {top:4px}
+  .pin-housing footer {position:absolute;top:137px;left:6px;width:328px;font:inherit;letter-spacing:-1px}
+  .pin-notes {margin-top:4px;height:39px;padding:2px 8px;font:13px/17px SimSun,monospace;letter-spacing:-.5px}
 </style>
 </head>
 <body>
@@ -919,8 +939,10 @@
           </div>
 
           <div class="page io-page">
-            <div class="io-power"><span id="ioBat">电池 --</span><span id="ioState">--</span></div>
+            <div class="io-head"><div class="io-power"><span id="ioBat">电池 --</span><span id="ioState">--</span></div>
+            <button id="ioView" aria-pressed="false">引脚图</button></div>
             <div id="ioRows"></div>
+            <div id="ioMap" hidden><header>背面 2×8 排针图 (2.54mm)<span>黑底 = 本页可控 6 路</span></header><div class="pin-housing"><div class="pin-grid"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><div class="pin"><span>VBUS</span><span>5V</span><i></i></div><div class="pin"><span>GND</span><span>地</span><i></i></div><div class="pin"><span>IO19</span><span>D-</span><i></i></div><div class="pin"><span>IO20</span><span>D+</span><i></i></div><div class="pin controlled"><span>IO43</span><span>U0TX</span><i></i></div><div class="pin controlled"><span>IO44</span><span>U0RX</span><i></i></div><div class="pin"><span>IO13</span><span>SDA</span><i></i></div><div class="pin"><span>IO14</span><span>SCL</span><i></i></div><div class="pin"><span>3V3</span><span>3.3V</span><i></i></div><div class="pin"><span>GND</span><span>地</span><i></i></div><div class="pin"><span>IO0</span><span>BOOT</span><i></i></div><div class="pin controlled"><span>IO1</span><span>AD0</span><i></i></div><div class="pin controlled"><span>IO2</span><span>AD1</span><i></i></div><div class="pin controlled"><span>IO3</span><span>AD2</span><i></i></div><div class="pin controlled"><span>IO17</span><span>PWM</span><i></i></div><div class="pin"><span>IO18</span><span>KEY</span><i></i></div></div><footer>A排(上): 5V/USB/串口/I2C  B排(下): 3.3V/IO/按键</footer></div><div class="pin-notes">1.第1列实测 5V/3.3V、第2列为 GND，防反插烧毁<br>2.逻辑 3.3V 不耐 5V；IO1~3 含 ADC，IO13/14 共用 I2C</div></div>
           </div>
 
           <div class="page music-page">
@@ -1838,8 +1860,8 @@ function renderBattery(percentage, charging, mv, usb) {
   const known = Number.isFinite(percentage) && percentage >= 0;
   const level = known ? Math.min(100, Math.round(percentage)) : 0;
   const valid = known && Number.isFinite(mv);
-  put("ioBat", valid ? `电池 ${mv}mV  ${level}%` : "电池 --");
-  put("ioState", !valid ? "--" : !usb && !charging ? "放电中 · 电池" : level === 100 ? "已满电 · USB" : charging ? "充电中 · USB" : "供电 · USB");
+  put("ioBat", valid ? `电池 ${mv}mV ${level}%` : "电池 --");
+  put("ioState", !valid ? "--" : !usb && !charging ? "放电中·电池" : level === 100 ? "已满电·USB" : charging ? "充电中·USB" : "供电·USB");
   put("sbBat", known ? `${level}%` : "--");
   el("sbBatBolt").style.display = known && charging ? "" : "none";
   el("sbBatFill").style.width = `${level}%`;
@@ -1880,6 +1902,14 @@ function renderPc(pc = {}) {
     Math.floor(uptime / 60) + "h " + String(uptime % 60).padStart(2, "0") + "m");
 }
 
+el("ioView").addEventListener("pointerdown", event => event.stopPropagation());
+el("ioView").onclick = () => {
+  const map = el("ioMap").hidden;
+  el("ioMap").hidden = !map;
+  el("ioRows").hidden = map;
+  el("ioView").textContent = map ? "返回IO" : "引脚图";
+  el("ioView").setAttribute("aria-pressed", String(map));
+};
 const ioModes = ["LOW", "HIGH", "ADC", "PWM"];
 const ext_io = [1, 2, 3, 17, 43, 44].map(gpio => ({gpio, mode: "LOW", pwm_duty_pct: 0, adc_mv: null}));
 for (const io of ext_io) {

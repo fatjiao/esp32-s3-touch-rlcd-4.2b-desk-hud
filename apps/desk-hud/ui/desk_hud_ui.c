@@ -182,6 +182,8 @@ static struct {
     lv_obj_t *wicks[42], *bodies[42];
     lv_obj_t *pc_value[3], *pc_fill[3], *uptime;
     /* 值标签显示电池读数，状态标签显示电源状态，两者位于排针行上方。 */
+    /* 同页切换控制列表与排针图，保留各路控制状态。 */
+    lv_obj_t *io_ctrl_view, *io_map_view, *io_view_btn;
     lv_obj_t *io_battery_val, *io_battery_state;
     lv_obj_t *io_buttons[DESK_HUD_EXT_IO_COUNT][4], *io_readings[DESK_HUD_EXT_IO_COUNT];
     lv_obj_t *wifi_overlay, *wifi_list, *wifi_status, *wifi_entry, *wifi_ssid, *password, *keyboard;
@@ -1529,18 +1531,96 @@ static void build_pc(lv_obj_t *tile)
     ui.uptime = label(box(tile, 8, 230, 340, 36, 2), 9, 7, 316, "");
 }
 
+/* 按背面所见从左到右排列，上行为 A 排，下行为 B 排。 */
+static const struct {
+    const char *name, *role;
+    bool controlled;
+} io_header[2][8] = {
+    {{"VBUS","5V",false}, {"GND","地",false}, {"IO19","D-",false}, {"IO20","D+",false},
+     {"IO43","U0TX",true}, {"IO44","U0RX",true}, {"IO13","SDA",false}, {"IO14","SCL",false}},
+    {{"3V3","3.3V",false}, {"GND","地",false}, {"IO0","BOOT",false}, {"IO1","AD0",true},
+     {"IO2","AD1",true}, {"IO3","AD2",true}, {"IO17","PWM",true}, {"IO18","KEY",false}}
+};
+
+/* 文字和插孔共用格内中心线。 */
+static lv_obj_t *pin_caption(lv_obj_t *parent, int x, int y, int w, const char *text)
+{
+    lv_obj_t *caption = label(parent, x, y, w, text);
+    lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
+    return caption;
+}
+
+/* 插孔朝向中线，黑底标出六路可控 IO。 */
+static void build_io_map(lv_obj_t *view)
+{
+    label(view, 8, 0, 184, "背面 2×8 排针图 (2.54mm)");
+    lv_obj_t *legend = label(view, 196, 0, 152, "黑底 = 本页可控 6 路");
+    lv_obj_set_style_text_align(legend, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_t *housing = box(view, 8, 21, 340, 164, 2);
+    lv_obj_set_style_radius(housing, 8, 0);
+    box(housing, 6, 74, 328, 1, 1);
+    for (int col = 0; col < 8; col++) {
+        int x = 6 + col * 41;
+        lv_obj_t *number = pin_caption(housing, x, 2, 39, "");
+        lv_label_set_text_fmt(number, "%d", col + 1);
+        for (int row = 0; row < 2; row++) {
+            int border = col == 0 ? 2 : 1;
+            bool black = io_header[row][col].controlled;
+            lv_obj_t *cell = box(housing, x, row ? 77 : 17, 39, 54, border);
+            lv_obj_set_style_radius(cell, 5, 0);
+            invert(cell, black);
+            /* LVGL 子坐标从边框内缘起算。 */
+            int w = 39 - 2 * border;
+            lv_obj_t *name = pin_caption(cell, 0, (row ? 18 : 2) - border, w, io_header[row][col].name);
+            lv_obj_t *role = pin_caption(cell, 0, (row ? 34 : 18) - border, w, io_header[row][col].role);
+            lv_color_t ink = black ? lv_color_white() : lv_color_black();
+            lv_obj_set_style_text_color(name, ink, 0);
+            lv_obj_set_style_text_color(role, ink, 0);
+            lv_obj_t *hole = box(cell, 14 - border, (row ? 4 : 39) - border, 11, 11, 1);
+            invert(hole, black);
+            lv_obj_set_style_border_color(hole, ink, 0);
+            invert(box(hole, 2, 2, 5, 5, 0), !black);
+        }
+    }
+    lv_obj_set_style_text_letter_space(pin_caption(housing, 6, 137, 328, "A排(上): 5V/USB/串口/I2C  B排(下): 3.3V/IO/按键"), -1, 0);
+    lv_obj_t *notes = box(view, 8, 189, 340, 39, 1);
+    lv_obj_set_style_radius(notes, 8, 0);
+    label(notes, 8, 2, 324, "1.第1列实测 5V/3.3V、第2列为 GND，防反插烧毁");
+    lv_obj_set_style_text_letter_space(label(notes, 8, 19, 324, "2.逻辑 3.3V 不耐 5V；IO1~3 含 ADC，IO13/14 共用 I2C"), -1, 0);
+}
+
+/* 切换本页内容，并同步按钮底色和文字。 */
+static void toggle_io_view(lv_event_t *event)
+{
+    (void)event;
+    bool map = lv_obj_has_flag(ui.io_map_view, LV_OBJ_FLAG_HIDDEN);
+    hide(ui.io_ctrl_view, map);
+    hide(ui.io_map_view, !map);
+    invert(ui.io_view_btn, map);
+    lv_obj_t *caption = lv_obj_get_child(ui.io_view_btn, 0);
+    lv_obj_set_style_text_color(caption, map ? lv_color_white() : lv_color_black(), 0);
+    lv_label_set_text(caption, map ? "返回IO" : "引脚图");
+}
+
 /* 创建扩展排针页面控件。 */
 static void build_io(lv_obj_t *tile)
 {
     /* 顶端 30 像素高的状态栏显示电池读数，六行排针从 y=42 开始，避免与状态栏重叠。 */
-    lv_obj_t *bar = box(tile, 8, 6, 340, 30, 1);
+    lv_obj_t *bar = box(tile, 8, 6, 254, 30, 1);
     lv_obj_set_style_radius(bar, 8, 0);
-    ui.io_battery_val = label(bar, 10, 5, 185, "电池 --");
-    ui.io_battery_state = label(bar, 200, 5, 130, "--");
+    ui.io_battery_val = label(bar, 8, 5, 142, "电池 --");
+    ui.io_battery_state = label(bar, 150, 5, 96, "--");
     lv_obj_set_style_text_align(ui.io_battery_state, LV_TEXT_ALIGN_RIGHT, 0);
+    ui.io_view_btn = action(tile, 268, 6, 80, 30, "引脚图", toggle_io_view, 0);
+    lv_obj_set_style_radius(ui.io_view_btn, 8, 0);
+    lv_obj_remove_flag(ui.io_view_btn, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    ui.io_ctrl_view = box(tile, 0, 42, 356, 232, 0);
+    ui.io_map_view = box(tile, 0, 42, 356, 232, 0);
+    build_io_map(ui.io_map_view);
+    hide(ui.io_map_view, true);
     const char *modes[] = {"低", "高", "ADC", "PWM"};
     for (unsigned row = 0; row < DESK_HUD_EXT_IO_COUNT; row++) {
-        lv_obj_t *card = box(tile, 8, 42 + 38 * row, 340, 34, 1);
+        lv_obj_t *card = box(ui.io_ctrl_view, 8, 38 * row, 340, 34, 1);
         lv_obj_set_style_radius(card, 10, 0);
         lv_obj_t *name = label(card, 7, 6, 46, "");
         lv_label_set_text_fmt(name, "IO%u", (unsigned)desk_hud_ext_pins[row]);
@@ -1787,11 +1867,11 @@ void desk_hud_ui_update(const desk_hud_snapshot_t *data)
     const desk_hud_device_t *dev = &data->device;
     const char *state = "--";
     if (dev->battery_valid) {
-        lv_label_set_text_fmt(ui.io_battery_val, "电池 %umV  %u%%", (unsigned)dev->battery_mv, battery_pct);
-        state = dev->eco_mode ? "省电 · 电池" :
-                !dev->usb_connected && !dev->battery_charging ? "放电中 · 电池" :
-                battery_pct == 100 ? "已满电 · USB" :
-                dev->battery_charging ? "充电中 · USB" : "供电 · USB";
+        lv_label_set_text_fmt(ui.io_battery_val, "电池 %umV %u%%", (unsigned)dev->battery_mv, battery_pct);
+        state = dev->eco_mode ? "省电·电池" :
+                !dev->usb_connected && !dev->battery_charging ? "放电中·电池" :
+                battery_pct == 100 ? "已满电·USB" :
+                dev->battery_charging ? "充电中·USB" : "供电·USB";
     } else lv_label_set_text(ui.io_battery_val, "电池 --");
     set_text(ui.io_battery_state, state);
     unsigned fill = (BATTERY_FILL_WIDTH * battery_pct + 50) / 100;
