@@ -159,7 +159,7 @@ static struct {
     lv_obj_t *battery, *battery_fill, *battery_bolt;
     lv_obj_t *clock, *seconds, *date, *weekday, *home_system;
     lv_obj_t *outdoor_title, *outdoor_temp, *outdoor_condition, *outdoor_cache;
-    lv_obj_t *outdoor_range, *outdoor_humidity, *indoor_temp, *indoor_humidity;
+    lv_obj_t *outdoor_range, *outdoor_humidity, *indoor_temp, *indoor_humidity, *indoor_pm25;
     lv_obj_t *home_ai_state[2], *home_quote_symbol[2], *home_quote_change[2];
     lv_obj_t *cards[2], *ai_names[2], *ai_states[2], *titles[2], *updates[2], *bridge;
     lv_obj_t *bridge_sync;
@@ -380,6 +380,11 @@ static void render_home(void)
         set_text(ui.indoor_temp, "--°");
         set_text(ui.indoor_humidity, "--%");
     }
+
+    if (d->indoor.pm25_valid)
+        snprintf(text, sizeof(text), "PM2.5 %u %s", (unsigned)d->indoor.pm25_ugm3,
+                 desk_hud_pm25_grade(d->indoor.pm25_ugm3));
+    set_text(ui.indoor_pm25, d->indoor.pm25_valid ? text : "PM2.5 --");
 
     set_text(ui.home_ai_state[0], state_name(d->ai_status.codex.state));
     set_text(ui.home_ai_state[1], state_name(d->ai_status.antigravity.state));
@@ -820,6 +825,10 @@ static void render_io_row(unsigned row)
         invert(ui.io_buttons[row][mode], mode == io->mode);
     }
     lv_obj_t *reading = ui.io_readings[row];
+    if (desk_hud_ext_pins[row] == 1 || desk_hud_ext_pins[row] == 2) {
+        lv_label_set_text(reading, "PM1003");
+        return;
+    }
     switch (io->mode) {
         case DESK_HUD_IO_HIGH: lv_label_set_text(reading, "3.3V"); break;
         case DESK_HUD_IO_ADC:
@@ -837,6 +846,7 @@ static void select_io(lv_event_t *event)
 {
     uintptr_t index = (uintptr_t)lv_event_get_user_data(event);
     unsigned row = index / 4;
+    if (desk_hud_ext_pins[row] == 1 || desk_hud_ext_pins[row] == 2) return;
     desk_hud_io_mode_t mode = index % 4;
     desk_hud_ext_io_t *io = &ui.data.ext_io[row];
     if (mode == io->mode && mode != DESK_HUD_IO_PWM) return;
@@ -1254,9 +1264,10 @@ static void build_home(lv_obj_t *tile)
 
     lv_obj_t *indoor = box(tile, 214, 122, 134, 70, 2);
     lv_obj_set_style_radius(indoor, 12, 0);
-    home_label(indoor, 8, 6, 116, font_cn, "室内 · SHTC3");
-    ui.indoor_temp = home_label(indoor, 8, 28, 67, font_20, "");
-    ui.indoor_humidity = home_label(indoor, 75, 28, 49, font_20, "");
+    home_label(indoor, 8, 4, 118, font_cn, "室内 · 环境");
+    ui.indoor_temp = home_label(indoor, 8, 23, 72, font_20, "");
+    ui.indoor_humidity = home_label(indoor, 82, 23, 44, font_20, "");
+    ui.indoor_pm25 = home_label(indoor, 8, 48, 118, font_cn, "");
     lv_obj_set_style_text_align(ui.indoor_humidity, LV_TEXT_ALIGN_RIGHT, 0);
 
     lv_obj_t *ai = box(tile, 8, 200, 166, 66, 2);
@@ -1507,9 +1518,10 @@ static void build_io(lv_obj_t *tile)
         lv_obj_t *name = label(card, 7, 18, 46, "");
         lv_label_set_text_fmt(name, "IO%u", (unsigned)desk_hud_ext_pins[row]);
         for (unsigned mode = 0; mode < 4; mode++) {
-            bool disabled = desk_hud_ext_pins[row] == 17 && mode == DESK_HUD_IO_ADC;
+            bool disabled = desk_hud_ext_pins[row] == 1 || desk_hud_ext_pins[row] == 2 ||
+                            (desk_hud_ext_pins[row] == 17 && mode == DESK_HUD_IO_ADC);
             lv_obj_t *button = box(card, 50 + 50 * mode, 10, 46, 34, 1);
-            lv_obj_t *caption = label(button, 0, 7, 44, disabled ? "无AD" : modes[mode]);
+            lv_obj_t *caption = label(button, 0, 7, 44, disabled && desk_hud_ext_pins[row] != 17 ? "--" : disabled ? "无AD" : modes[mode]);
             lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
             ui.io_buttons[row][mode] = button;
             if (!disabled) click(button, select_io, row * 4 + mode);

@@ -327,6 +327,9 @@
   .home-reading, .home-weather-detail { position: absolute; inset-inline: 8px; }
   .home-reading { top: 27px; line-height: 18px; font-size: 14px; }
   .home-temperature { flex-shrink: 0; font-size: 20px; }
+  #indoorTitle { top: 4px; }
+  #indoorTitle + .home-reading { top: 23px; }
+  #inPm25 { position: absolute; left: 8px; top: 48px; font-size: 14px; line-height: 18px; }
   .home-outdoor .home-reading { top: 33px; }
   .home-outdoor .home-temperature { font-size: 24px; }
   .home-outdoor .home-reading > :last-child { align-self: flex-start; }
@@ -795,11 +798,12 @@
                   </div>
                 </section>
                 <section class="home-card" aria-labelledby="indoorTitle">
-                  <span class="home-card-title" id="indoorTitle">室内 · SHTC3</span>
+                  <span class="home-card-title" id="indoorTitle">室内 · 环境</span>
                   <div class="home-reading home-pair mono">
                     <span class="home-temperature" id="inTemp">25.5°</span>
                     <span class="home-temperature" id="inHumidity">68%</span>
                   </div>
+                  <span id="inPm25">PM2.5 18 优</span>
                 </section>
               </div>
             </div>
@@ -1679,7 +1683,7 @@ document.querySelectorAll("[data-light]").forEach(btn => {
 });
 
 const demoRows = [...mktTable.children];
-const demoIds = ["outCity","outTemp","outCondition","outCache","outRange","outHumidity","inTemp","inHumidity",
+const demoIds = ["outCity","outTemp","outCondition","outCache","outRange","outHumidity","inTemp","inHumidity","inPm25",
   "homeAgState","agTag","agTitle","agMeta"];
 const demoValues = demoIds.map(id => el(id).textContent);
 const demoBattery = 86;
@@ -1948,6 +1952,10 @@ function renderLive(s, reconnecting) {
   put("outHumidity", "湿" + humidity(weather.humidity_pct));
   put("inTemp", temperature(indoor.temp_c));
   put("inHumidity", humidity(indoor.humidity_pct));
+  const pm = indoor.pm25_ugm3;
+  const grade = pm <= 35 ? "优" : pm <= 75 ? "良" : pm <= 115 ? "轻度" : pm <= 150 ? "中度" : "重度";
+  put("inPm25", indoor.pm25_valid !== false && Number.isInteger(pm) && pm >= 0 && pm <= 65535
+    ? `PM2.5 ${pm} ${grade}` : "PM2.5 --");
   renderBattery(device.battery_pct, device.battery_charging);
 
   const active = a => ["RUNNING","WAIT_INPUT"].includes(a.state);

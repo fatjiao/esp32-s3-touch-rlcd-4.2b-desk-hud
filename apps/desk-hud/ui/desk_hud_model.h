@@ -41,7 +41,18 @@ typedef struct {
 typedef struct {
     float temp_c, humidity_pct;
     bool valid;
+    uint16_t pm25_ugm3;
+    bool pm25_valid;
 } desk_hud_indoor_t;
+
+static inline const char *desk_hud_pm25_grade(uint16_t value)
+{
+    if (value <= 35) return "优";
+    if (value <= 75) return "良";
+    if (value <= 115) return "轻度";
+    if (value <= 150) return "中度";
+    return "重度";
+}
 
 /* 设备电量与联网状态。 */
 typedef struct {
