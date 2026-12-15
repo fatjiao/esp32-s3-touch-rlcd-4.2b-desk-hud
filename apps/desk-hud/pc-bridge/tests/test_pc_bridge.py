@@ -424,9 +424,27 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(search.get_header("Content-type"), "application/x-www-form-urlencoded")
         self.assertEqual(search.get_header("Referer"), "https://music.163.com/")
         self.assertEqual(parse_qs(search.data.decode("ascii")),
-                         {"s": [f"{title} {artist}"], "type": ["1"], "limit": ["3"]})
+                         {"s": [f"{title} {artist}"], "type": ["1"], "limit": ["5"]})
         self.assertEqual(lyric.get_method(), "GET")
         self.assertEqual(lyric.full_url, lyrics.BASE_URL + "song/lyric?id=123&lv=1&kv=1&tv=-1")
+
+    def test_lrclib_after_empty_netease_lyrics(self):
+        songs = {"result": {"songs": [{"id": 1, "name": "晴天"}]}}
+        entries = [{"trackName": "晴天", "artistName": "周杰伦", "syncedLyrics": "[00:02]测试"}]
+        with patch.object(lyrics, "fetch_json", side_effect=[songs, {}, entries]) as fetch:
+            self.assertEqual(lyrics.fetch_lines("晴天", "周杰伦"), [dict(ms=2000, text="测试")])
+        self.assertTrue(fetch.call_args.args[0].startswith("https://lrclib.net/api/search?"))
+
+    def test_empty_and_nonempty_lyrics_cache_lifetimes(self):
+        cache = lyrics.LyricsCache()
+        lines = [dict(ms=1000, text="测试")]
+        with patch.object(lyrics, "monotonic") as clock, patch.object(
+                lyrics, "fetch_lines", side_effect=[[], lines, []]) as fetch:
+            for now, expected, calls in [(0, [], 1), (29, [], 1), (30, lines, 2),
+                                         (1829, lines, 2), (1830, [], 3)]:
+                clock.return_value = now
+                self.assertEqual(json.loads(cache.read("晴天", "周杰伦"))["lines"], expected)
+                self.assertEqual(fetch.call_count, calls)
 
     def test_netease_falls_back_to_legacy_post(self):
         with patch.object(remote, "urlopen", side_effect=[

@@ -1,5 +1,5 @@
-# 按歌曲缓存网易云音乐的定时歌词，缓存有效期为 30 分钟，未取得歌词时可返回空列表。
-"""Timed lyrics from NetEase Cloud Music."""
+# 缓存定时歌词；空结果短暂复用，方便网络恢复后重新查询。
+"""Timed lyrics from NetEase Cloud Music and LRCLIB."""
 
 import json
 import re
@@ -19,6 +19,7 @@ MAX_QUERY_BYTES = 256
 MAX_LINE_BYTES = 160
 MAX_CACHE_ENTRIES = 128
 CACHE_TTL = 30 * 60
+EMPTY_CACHE_TTL = 30
 BASE_URL = "https://music.163.com/api/"
 STAMP = re.compile(r"\[([0-9]{1,6}):([0-5]?[0-9])(?:[.:]([0-9]{1,3}))?\]")
 OFFSET = re.compile(r"^\s*\[offset:\s*([+-]?[0-9]{1,9})\]\s*$", re.MULTILINE | re.IGNORECASE)
@@ -59,10 +60,14 @@ def normalized(value):
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
-def find_song(songs, title, artist):
+def artist_names(value):
+    return {part.strip() for part in re.split(r"[/,、&]", normalized(value)) if part.strip()}
+
+
+def rank_songs(songs, title, artist):
     expected_title, expected_artist = normalized(title), normalized(artist)
-    best_id = None
-    best_rank = (-1, -1)
+    expected = artist_names(expected_artist)
+    ranks = {}
     for song in songs:
         if not isinstance(song, dict) or type(song.get("id")) is not int or song["id"] <= 0:
             continue
@@ -70,17 +75,15 @@ def find_song(songs, title, artist):
         title_matches = isinstance(name, str) and normalized(name) == expected_title
         singers = [normalized(singer["name"]) for singer in song.get("artists") or song.get("ar") or []
                    if isinstance(singer, dict) and isinstance(singer.get("name"), str)]
-        artist_matches = bool(expected_artist) and (
-            expected_artist in singers or expected_artist == " / ".join(singers))
-        # 先比较歌名，再比较歌手；同分保留服务端最先返回的有效歌曲。
-        rank = (title_matches, artist_matches)
-        if rank > best_rank:
-            best_id, best_rank = song["id"], rank
-    return best_id
+        matched = expected.intersection(part for singer in singers for part in artist_names(singer))
+        if title_matches or not name:
+            rank = (title_matches, len(matched))
+            ranks[song["id"]] = max(rank, ranks.get(song["id"], rank))
+    return sorted(ranks, key=ranks.get, reverse=True)[:3]
 
 
 def _search_lines(title, artist):
-    form = urlencode({"s": " ".join(filter(None, (title, artist))), "type": 1, "limit": 3}).encode("ascii")
+    form = urlencode({"s": " ".join(filter(None, (title, artist))), "type": 1, "limit": 5}).encode("ascii")
     headers = {"Content-Type": "application/x-www-form-urlencoded", "Referer": "https://music.163.com/"}
     # 先查新版搜索再试备用接口，取匹配歌曲的原文 LRC，均无有效行则返回空列表。
     for endpoint in ("cloudsearch/pc", "search/get"):
@@ -88,17 +91,21 @@ def _search_lines(title, artist):
             searches = fetch_json(BASE_URL + endpoint, data=form, headers=headers)
             result = searches.get("result") if isinstance(searches, dict) else None
             songs = result.get("songs") if isinstance(result, dict) else None
-            song_id = find_song(songs, title, artist) if isinstance(songs, list) else None
-            if song_id is None:
-                continue
+        except (OSError, ValueError, TypeError, RecursionError):
+            continue
+        if not isinstance(songs, list) or not songs:
+            continue
+        for song_id in rank_songs(songs, title, artist):
             query = urlencode({"id": song_id, "lv": 1, "kv": 1, "tv": -1})
-            song = fetch_json(BASE_URL + "song/lyric?" + query)
+            try:
+                song = fetch_json(BASE_URL + "song/lyric?" + query)
+            except (OSError, ValueError, TypeError, RecursionError):
+                continue
             timed = song.get("lrc") if isinstance(song, dict) else None
             lrc = timed.get("lyric") if isinstance(timed, dict) else None
             if isinstance(lrc, str) and (lines := parse_lrc(lrc)):
                 return lines
-        except (OSError, ValueError, TypeError, RecursionError):
-            continue
+        break
     return []
 
 
@@ -108,11 +115,31 @@ def fetch_lines(title, artist):
         return lines
 
     # 常规搜索为空时，尝试从蓝牙元数据的歌手字段拆出歌手和歌名。
-    artist_part, _, title_part = artist.partition("/")
+    artist_part, _, title_part = artist.rpartition("/")
     artist_part, title_part = artist_part.strip(), title_part.strip()
     if artist_part and title_part:
-        # NetEase's Bluetooth lyrics can send the track as artist/title.
-        return _search_lines(title_part, artist_part)
+        lines = _search_lines(title_part, artist_part)
+        if lines:
+            return lines
+
+    # 优先按原元数据查询，兼容普通多歌手字段与蓝牙拼接字段。
+    tracks = [(title, artist)]
+    if artist_part and title_part:
+        tracks.append((title_part, artist_part))
+    for name, singer in tracks:
+        query = urlencode({"track_name": name, "artist_name": singer})
+        try:
+            entries = fetch_json("https://lrclib.net/api/search?" + query)
+        except (OSError, ValueError, TypeError, RecursionError):
+            continue
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict) or normalized(entry.get("trackName") or "") != normalized(name):
+                continue
+            if singer and not artist_names(singer).intersection(artist_names(entry.get("artistName") or "")):
+                continue
+            synced = entry.get("syncedLyrics")
+            if isinstance(synced, str) and (lines := parse_lrc(synced)):
+                return lines
     return []
 
 
@@ -163,15 +190,19 @@ class LyricsCache:
         if not refresh:
             return pending.result()
 
-        # 预置合法空歌词包，采集失败仍可唤醒等待者并按相同 TTL 缓存。
+        # 预置合法空歌词包，采集失败仍可唤醒等待者并按短 TTL 缓存。
         body = encode_lyrics(title, artist, [])
+        ttl = EMPTY_CACHE_TTL
         try:
-            body = encode_lyrics(title, artist, fetch_lines(title, artist))
+            lines = fetch_lines(title, artist)
+            body = encode_lyrics(title, artist, lines)
+            if lines:
+                ttl = CACHE_TTL
         except (OSError, ValueError, TypeError, AttributeError, RecursionError):
             pass
         finally:
             with self._lock:
-                self._cache[key] = (monotonic() + CACHE_TTL, body)
+                self._cache[key] = (monotonic() + ttl, body)
                 self._cache.move_to_end(key)
                 if len(self._cache) > MAX_CACHE_ENTRIES:
                     self._cache.popitem(last=False)

@@ -267,7 +267,8 @@ static void local_task(void *arg)
     static desk_hud_lyrics_t lyrics;
     bool music_dirty = false;
     bool lyrics_dirty = false;
-    bool lyrics_refresh = false;
+    unsigned lyrics_attempts = 0;
+    int64_t next_lyrics = 0;
     bool lyrics_waiting = false;
 
     int64_t now = esp_timer_get_time();
@@ -312,6 +313,7 @@ static void local_task(void *arg)
         }
         bool wifi = desk_hud_network_connected();
         if (wifi != state.device.wifi_connected) {
+            if (wifi) next_lyrics = 0;
             state.device.wifi_connected = wifi;
             update_bridge(&state);
             redraw = true;
@@ -324,7 +326,7 @@ static void local_task(void *arg)
             // NetEase Bluetooth lyrics pack artist/title in Artist and the live line in Title.
             current.live_lyric[0] = '\0';
             /* 网易云把「艺人/歌名」放在 Artist、实时歌词放在 Title。分隔符两侧都有内容时才拆分，并先保留原 Title。 */
-            char *separator = strchr(current.artist, '/');
+            char *separator = strrchr(current.artist, '/');
             if (separator && separator != current.artist && separator[1]) {
                 strcpy(current.live_lyric, current.title);
                 strcpy(current.title, separator + 1);
@@ -335,14 +337,19 @@ static void local_task(void *arg)
                 lyrics.count = 0;
                 lyrics_dirty = true;
                 lyrics_waiting = false;
-                lyrics_refresh = current.connected && current.title[0];
+                lyrics_attempts = 0;
+                next_lyrics = 0;
             }
-            if (lyrics_refresh && wifi) {
+            /* 首次请求后最多补拉四次，等待结果期间不重复提交。 */
+            if (wifi && current.connected && current.title[0] && !lyrics.count && !lyrics_waiting &&
+                lyrics_attempts < 5 && now >= next_lyrics) {
                 lyrics_waiting = desk_hud_network_request_lyrics(current.title, current.artist);
-                lyrics_refresh = false;
+                ++lyrics_attempts;
+                next_lyrics = now + 8000000;
             }
             if (lyrics_waiting && desk_hud_network_read_lyrics(&lyrics)) {
                 lyrics_waiting = false;
+                if (next_lyrics) next_lyrics = now + 8000000;
                 lyrics_dirty = true;
             }
             music = current;

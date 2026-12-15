@@ -247,7 +247,7 @@ static bool fetch_lyrics(const lyrics_request_t *request, desk_hud_lyrics_t *out
     int length = snprintf(url, sizeof(url), "%.*s/api/v1/lyrics?title=%s&artist=%s",
                           origin_length, CONFIG_DESK_HUD_BRIDGE_URL, title, artist);
     return length > 0 && (size_t)length < sizeof(url) &&
-           fetch_body(url, 9500, body, sizeof(body)) && desk_hud_bridge_parse_lyrics(body, out);
+           fetch_body(url, 15000, body, sizeof(body)) && desk_hud_bridge_parse_lyrics(body, out);
 }
 
 /* 在后台处理歌词请求，避免 HTTP 等待阻塞界面。 */
