@@ -566,8 +566,8 @@ esp_err_t desk_hud_network_start(void)
         ESP_RETURN_ON_ERROR(configure_station(&credentials), TAG, "STA config");
     }
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "STA start");
-    /* 采用最大 modem 省电模式，允许 STA 在监听间隔内关闭射频，以响应延迟换取更低待机功耗。 */
-    ESP_RETURN_ON_ERROR(esp_wifi_set_ps(WIFI_PS_MAX_MODEM), TAG, "modem power save");
+    /* 采用 WIFI_PS_MIN_MODEM，允许 STA 在 DTIM 周期内休眠射频，兼顾省电与 BLE 共存下的 TCP 握手可靠性。 */
+    ESP_RETURN_ON_ERROR(esp_wifi_set_ps(WIFI_PS_MIN_MODEM), TAG, "modem power save");
 
     bridge_queue = create_result_queue(sizeof(bridge_result_t));
     kline_requests = xQueueCreate(1, sizeof(kline_request_t));

@@ -135,6 +135,8 @@ def make_server(config):
     bridge = Bridge(config)
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 5
+
         def respond(self, code, body, content_type="application/json; charset=utf-8"):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
@@ -222,6 +224,9 @@ def make_server(config):
             self.respond(200, encode_json(result))
 
     class Server(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
         def service_actions(self):
             # 服务循环顺带触发到期刷新，即使没有快照请求也可更新额度。
             bridge.quota_live["codex"].read()
