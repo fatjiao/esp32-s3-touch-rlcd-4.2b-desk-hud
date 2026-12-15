@@ -107,7 +107,11 @@ static void update_bridge(desk_hud_snapshot_t *state)
 {
     static desk_hud_bridge_data_t remote;
     if (!desk_hud_network_read_bridge(&remote)) {
-        remote = (desk_hud_bridge_data_t){0};
+        remote.online = false;
+        if (remote.weather.valid) remote.weather.stale = true;
+        for (int i = 0; i < remote.market_count; ++i) {
+            remote.market[i].stale = true;
+        }
     }
     state->weather = remote.weather;
     state->pc = remote.online ? remote.pc : (desk_hud_pc_stats_t){0};

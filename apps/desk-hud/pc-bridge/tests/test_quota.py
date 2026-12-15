@@ -246,6 +246,23 @@ class AntigravityQuotaTests(unittest.TestCase):
 
 
 class UsageQuotaTests(unittest.TestCase):
+    def test_persist_and_restore_windows(self):
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("collectors.remote.threading.Thread") as worker,
+              patch.object(quota, "collect_codex_quota", return_value=quota_windows(7, 21, 1000)),
+              patch.object(quota, "collect_antigravity_quota", return_value=quota_windows(9, 42, 1000)),
+              patch.object(quota.time, "time", return_value=1001)):
+            path = Path(directory) / "nested" / "quota.json"
+            for cache in quota.quota_cache(cache_file=path).values():
+                cache.read()
+                worker.call_args.kwargs["target"]()
+            restored = quota.quota_cache(cache_file=path)
+            for agent, short, week in (("codex", 7, 21), ("antigravity", 9, 42)):
+                windows = restored[agent].read()
+                self.assertEqual(windows["h5_pct"], short)
+                self.assertEqual(windows["week_pct"], week)
+                self.assertEqual(quota.snapshot_windows(windows)["h5_pct"], 100)
+
     def test_usage_quota_schema_preserves_null_and_zero(self):
         now = 1796774400
         cached = {

@@ -7,6 +7,7 @@ import os
 import queue
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -325,22 +326,58 @@ def collect_antigravity_quota() -> dict[str, int | float | None] | None:
 
 
 # 为两个代理分别建立缓存，Antigravity 只用已取得的字段更新历史额度。
-def quota_cache() -> dict[str, RemoteCache]:
-    previous = empty_quota_windows()
+def quota_cache(cache_file: Path | None = None) -> dict[str, RemoteCache]:
+    previous = {agent: empty_quota_windows() for agent in ("codex", "antigravity")}
+    lock = threading.Lock()
 
-    def refresh_antigravity():
-        latest = collect_antigravity_quota()
-        if latest is None:
+    def valid_fields(windows):
+        if not isinstance(windows, dict):
+            return {}
+        fields = {}
+        for key in empty_quota_windows():
+            value = _number(windows.get(key))
+            if value is not None and (0 <= value <= 100 if key.endswith("_pct") else value > 0):
+                fields[key] = value
+        return fields
+
+    if cache_file is not None:
+        try:
+            saved = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                for agent in previous:
+                    previous[agent].update(valid_fields(saved.get(agent)))
+        except (OSError, ValueError, RecursionError):
+            pass
+
+    def refresh(agent, latest):
+        fields = valid_fields(latest)
+        if not fields:
             return None
-        # 部分成功时只覆盖有值字段，避免单个缺失窗口擦掉上次数据。
-        previous.update({key: value for key, value in latest.items() if value is not None})
-        return previous.copy()
+        if cache_file is None and agent == "codex":
+            return latest
+        with lock:
+            previous[agent].update(fields)
+            if cache_file is not None:
+                # 两个后台刷新线程共用一份文件，先写同目录临时文件再替换。
+                temporary = None
+                try:
+                    cache_file.parent.mkdir(parents=True, exist_ok=True)
+                    with tempfile.NamedTemporaryFile(dir=cache_file.parent, delete=False,
+                                                     mode="w", encoding="utf-8") as stream:
+                        temporary = Path(stream.name)
+                        json.dump(previous, stream)
+                    temporary.replace(cache_file)
+                except OSError:
+                    if temporary is not None:
+                        try:
+                            temporary.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+            return previous[agent].copy()
 
     return {
-        "codex": RemoteCache(
-            empty_quota_windows(),
-            lambda: collect_codex_quota(Path.home() / ".codex" / "sessions"),
-            CODEX_QUOTA_TTL,
-        ),
-        "antigravity": RemoteCache(empty_quota_windows(), refresh_antigravity, AGY_QUOTA_TTL),
+        "codex": RemoteCache(previous["codex"], lambda: refresh(
+            "codex", collect_codex_quota(Path.home() / ".codex" / "sessions")), CODEX_QUOTA_TTL),
+        "antigravity": RemoteCache(previous["antigravity"], lambda: refresh(
+            "antigravity", collect_antigravity_quota()), AGY_QUOTA_TTL),
     }

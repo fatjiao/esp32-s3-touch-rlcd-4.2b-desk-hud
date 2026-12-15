@@ -21,7 +21,7 @@
 #include "nvs.h"
 #include "sdkconfig.h"
 
-#define BRIDGE_BODY_CAPACITY 4096
+#define BRIDGE_BODY_CAPACITY 6144
 #define KLINE_BODY_CAPACITY 6144
 #define WIFI_RETRY_US 2000000LL
 #define WIFI_SCAN_TIMEOUT_US 8000000LL
@@ -179,7 +179,7 @@ static bool fetch_body(const char *url, int timeout_ms, char *body, size_t capac
 static bool poll_bridge(desk_hud_bridge_data_t *out)
 {
     static char body[BRIDGE_BODY_CAPACITY];
-    return fetch_body(CONFIG_DESK_HUD_BRIDGE_URL, 2500, body, sizeof(body)) &&
+    return fetch_body(CONFIG_DESK_HUD_BRIDGE_URL, 4500, body, sizeof(body)) &&
            desk_hud_bridge_parse(body, out) && out->online;
 }
 
@@ -482,6 +482,8 @@ static void network_task(void *arg)
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     sntp.sync_cb = time_synced;
     bool sntp_started = false;
+    static desk_hud_bridge_data_t fresh;
+    bool has_valid_bridge = false;
     bool bridge_was_online = false;
     int64_t last_poll = -30000000;
     int64_t next_sntp = 0;
@@ -509,9 +511,16 @@ static void network_task(void *arg)
 
             if (now - last_poll >= (int64_t)atomic_load(&poll_ms) * 1000) {
                 result.generation = generation;
-                bool online = poll_bridge(&result.data);
-                if (!online) {
-                    result.data = (desk_hud_bridge_data_t){0};
+                bool online = poll_bridge(&fresh);
+                if (online && fresh.online) {
+                    result.data = fresh;
+                    has_valid_bridge = true;
+                } else if (has_valid_bridge) {
+                    result.data.online = false;
+                    if (result.data.weather.valid) result.data.weather.stale = true;
+                    for (int i = 0; i < result.data.market_count; ++i) {
+                        result.data.market[i].stale = true;
+                    }
                 }
                 if (online != bridge_was_online) {
                     ESP_LOGI(TAG, "PC Bridge %s", online ? "online" : "offline");

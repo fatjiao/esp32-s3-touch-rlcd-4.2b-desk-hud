@@ -33,7 +33,8 @@ class Bridge:
         # 每个服务实例共享这些缓存，避免每个 HTTP 线程各自启动采集进程。
         self.usage_path = Path(os.path.expandvars(config["ccusage_out_dir"])).expanduser()
         self.usage_live = ai_usage.usage_cache(config.get("ccusage_exe"))
-        self.quota_live = quota.quota_cache()
+        cache_root = Path(os.environ.get("LOCALAPPDATA", Path.home())) if os.name == "nt" else Path.home() / ".cache"
+        self.quota_live = quota.quota_cache(cache_file=cache_root / "desk-hud" / "quota_cache.json")
         self.lyrics = lyrics.LyricsCache()
         self.pc = pc_stats.PCStats()
         self.state_path = Path(os.path.expandvars(config["codex_state_db"])).expanduser()
@@ -155,6 +156,10 @@ def make_server(config):
                     snapshot["market"] = [{**row, "points": row["points"][-4:]}
                                           for row in snapshot["market"]]
                     body = encode_json(snapshot)
+                    if len(body) >= MAX_SNAPSHOT_BYTES:
+                        for row in snapshot["market"]:
+                            row["points"] = []
+                        body = encode_json(snapshot)
                 if len(body) >= MAX_SNAPSHOT_BYTES:
                     self.respond(500, b'{"error":"snapshot too large"}')
                 else:
@@ -219,6 +224,7 @@ def make_server(config):
     class Server(ThreadingHTTPServer):
         def service_actions(self):
             # 服务循环顺带触发到期刷新，即使没有快照请求也可更新额度。
+            bridge.quota_live["codex"].read()
             bridge.quota_live["antigravity"].read()
 
     return Server((config["host"], config["port"]), Handler)
