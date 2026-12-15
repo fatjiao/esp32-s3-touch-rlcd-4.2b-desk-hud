@@ -23,4 +23,16 @@ config DESK_HUD_TZ
     string "POSIX time zone"
     default "CST-8"
 
+config DESK_HUD_WEATHER_URL
+    string "Open-Meteo forecast URL"
+    default "http://api.open-meteo.com/v1/forecast?latitude=22.5455&longitude=114.0683&timezone=auto&current=temperature_2m,relative_humidity_2m,weather_code&daily=temperature_2m_min,temperature_2m_max&forecast_days=1"
+
+config DESK_HUD_WEATHER_CITY
+    string "Weather city"
+    default "Shenzhen"
+
+config DESK_HUD_WEATHER_CITY_ZH
+    string "Weather city (Chinese)"
+    default "深圳"
+
 endmenu

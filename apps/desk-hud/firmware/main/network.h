@@ -14,6 +14,7 @@ bool desk_hud_network_connected(void);
 /* 消费一次。 */
 bool desk_hud_network_take_time_sync(void);
 /* 获取最新桥接结果供本地任务合并。 */
+bool desk_hud_network_read_weather(desk_hud_weather_t *out);
 bool desk_hud_network_read_bridge(desk_hud_bridge_data_t *out);
 /* 提交标的与周期，供后台异步请求蜡烛。 */
 bool desk_hud_network_request_kline(const char *symbol, const char *interval);

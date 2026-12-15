@@ -113,7 +113,10 @@ static void update_bridge(desk_hud_snapshot_t *state)
             remote.market[i].stale = true;
         }
     }
-    state->weather = remote.weather;
+    static desk_hud_weather_t direct_weather;
+    desk_hud_network_read_weather(&direct_weather);
+    state->weather = direct_weather.valid && (!direct_weather.stale || !remote.weather.valid)
+                         ? direct_weather : remote.weather;
     state->pc = remote.online ? remote.pc : (desk_hud_pc_stats_t){0};
     state->ai_status = remote.ai_status;
     state->ai_usage = remote.ai_usage;

@@ -15,6 +15,8 @@ typedef struct {
 
 /* 从桥接响应提取各页面共用的快照字段。 */
 /* 将桥接。 */
+bool desk_hud_bridge_parse_open_meteo(const char *json, const char *city, const char *city_zh,
+                                      desk_hud_weather_t *out);
 bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out);
 /* 将行情响应转换为有界蜡烛数组。 */
 /* 确认标的和全部蜡烛合法后返回整批行情。 */

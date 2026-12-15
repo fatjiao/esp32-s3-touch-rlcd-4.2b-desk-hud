@@ -41,9 +41,8 @@ static uint8_t percent(const cJSON *value)
 }
 
 /* 有界复制。 */
-static void copy_string(char *out, size_t capacity, const cJSON *value)
+static void copy_text(char *out, size_t capacity, const char *src)
 {
-    const char *src = cJSON_GetStringValue(value);
     if (!src) {
         return;
     }
@@ -57,6 +56,59 @@ static void copy_string(char *out, size_t capacity, const cJSON *value)
     }
     memcpy(out, src, length);
     out[length] = '\0';
+}
+
+static void copy_string(char *out, size_t capacity, const cJSON *value)
+{
+    copy_text(out, capacity, cJSON_GetStringValue(value));
+}
+
+static bool within(const cJSON *value, double min, double max)
+{
+    return cJSON_IsNumber(value) && value->valuedouble >= min && value->valuedouble <= max;
+}
+
+static const char *weather_condition(int code)
+{
+    if (code == 0) return "Clear";
+    if (code <= 3) return "Cloudy";
+    if (code <= 48) return "Fog";
+    if ((code >= 71 && code <= 77) || code == 85 || code == 86) return "Snow";
+    if (code >= 95) return "Storm";
+    return "Rain";
+}
+
+bool desk_hud_bridge_parse_open_meteo(const char *json, const char *city, const char *city_zh,
+                                      desk_hud_weather_t *out)
+{
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    if (!json || !city || !city_zh) return false;
+    cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
+    const cJSON *current = FIELD(root, "current");
+    const cJSON *daily = FIELD(root, "daily");
+    const cJSON *temp = FIELD(current, "temperature_2m");
+    const cJSON *humidity = FIELD(current, "relative_humidity_2m");
+    const cJSON *code = FIELD(current, "weather_code");
+    const cJSON *mins = FIELD(daily, "temperature_2m_min");
+    const cJSON *maxs = FIELD(daily, "temperature_2m_max");
+    const cJSON *low = cJSON_GetArrayItem(mins, 0);
+    const cJSON *high = cJSON_GetArrayItem(maxs, 0);
+    if (cJSON_IsArray(mins) && cJSON_IsArray(maxs) && within(low, -100, 100) &&
+        within(high, -100, 100) && within(temp, -100, 100) && within(humidity, 0, 100) &&
+        within(code, 0, 99) && code->valueint == code->valuedouble) {
+        out->temp_c = temp->valuedouble;
+        out->humidity_pct = humidity->valuedouble;
+        out->low_c = low->valuedouble;
+        out->high_c = high->valuedouble;
+        copy_text(out->city, sizeof(out->city), city);
+        copy_text(out->city_zh, sizeof(out->city_zh), city_zh);
+        copy_text(out->source, sizeof(out->source), "open-meteo");
+        copy_text(out->condition, sizeof(out->condition), weather_condition(code->valueint));
+        out->valid = true;
+    }
+    cJSON_Delete(root);
+    return out->valid;
 }
 
 #define TEXT(out, key, object) copy_string((out)->key, sizeof((out)->key), FIELD(object, #key))

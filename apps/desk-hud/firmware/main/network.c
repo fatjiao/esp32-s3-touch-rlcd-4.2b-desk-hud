@@ -37,6 +37,17 @@ static atomic_uint link_generation;
 static atomic_uint kline_generation;
 static atomic_uint lyrics_generation;
 static atomic_int scan_status = -1;
+#ifndef CONFIG_DESK_HUD_WEATHER_URL
+#define CONFIG_DESK_HUD_WEATHER_URL "http://api.open-meteo.com/v1/forecast?latitude=22.5455&longitude=114.0683&timezone=auto&current=temperature_2m,relative_humidity_2m,weather_code&daily=temperature_2m_min,temperature_2m_max&forecast_days=1"
+#endif
+#ifndef CONFIG_DESK_HUD_WEATHER_CITY
+#define CONFIG_DESK_HUD_WEATHER_CITY "Shenzhen"
+#endif
+#ifndef CONFIG_DESK_HUD_WEATHER_CITY_ZH
+#define CONFIG_DESK_HUD_WEATHER_CITY_ZH "深圳"
+#endif
+
+static QueueHandle_t weather_queue;
 static QueueHandle_t bridge_queue;
 static QueueHandle_t kline_requests;
 static QueueHandle_t kline_results;
@@ -465,6 +476,14 @@ static void wifi_task(void *arg)
 }
 
 /* 周期性获取桥接快照。 */
+static bool fetch_weather(desk_hud_weather_t *out)
+{
+    static char body[1536];
+    return fetch_body(CONFIG_DESK_HUD_WEATHER_URL, 5000, body, sizeof(body)) &&
+           desk_hud_bridge_parse_open_meteo(body, CONFIG_DESK_HUD_WEATHER_CITY,
+                                            CONFIG_DESK_HUD_WEATHER_CITY_ZH, out);
+}
+
 static atomic_uint poll_ms = 4000;
 
 /* 根据页面与省电状态调整快照请求周期，单位毫秒。 */
@@ -488,6 +507,10 @@ static void network_task(void *arg)
     int64_t last_poll = -30000000;
     int64_t next_sntp = 0;
     unsigned last_generation = 0;
+    desk_hud_weather_t weather = {0};
+    int64_t next_weather = 0;
+    bool bridge_seen_on_link = false;
+    bool slow_poll = false;
     unsigned stalled_polls = 0;
     static bridge_result_t result;
 
@@ -496,6 +519,9 @@ static void network_task(void *arg)
         unsigned generation = atomic_load(&link_generation);
         if (generation != last_generation) {
             last_generation = generation;
+            next_weather = 0;
+            bridge_seen_on_link = false;
+            slow_poll = false;
             stalled_polls = 0;
             last_poll = -30000000;
             bridge_was_online = false;
@@ -511,7 +537,18 @@ static void network_task(void *arg)
                 }
             }
 
-            if (now - last_poll >= (int64_t)atomic_load(&poll_ms) * 1000) {
+            if (now >= next_weather) {
+                desk_hud_weather_t sample;
+                bool ok = fetch_weather(&sample);
+                if (ok) weather = sample;
+                else weather.stale = true;
+                if (weather.valid) xQueueOverwrite(weather_queue, &weather);
+                now = esp_timer_get_time();
+                next_weather = now + (ok ? 600000000 : 30000000);
+            }
+
+            unsigned interval = slow_poll ? 30000 : atomic_load(&poll_ms);
+            if (now - last_poll >= (int64_t)interval * 1000) {
                 result.generation = generation;
                 int64_t poll_start = esp_timer_get_time();
                 bool online = poll_bridge(&fresh);
@@ -521,12 +558,15 @@ static void network_task(void *arg)
                 } else {
                     stalled_polls = 0;
                 }
-                if (stalled_polls >= 6) {
+                if (!bridge_seen_on_link && stalled_polls >= 3) slow_poll = true;
+                if (online) slow_poll = false;
+                if (bridge_seen_on_link && stalled_polls >= 6) {
                     ESP_LOGW(TAG, "PC Bridge TCP stalled (%u timeouts), resetting Wi-Fi", stalled_polls);
                     stalled_polls = 0;
                     esp_wifi_disconnect();
                 }
                 if (online && fresh.online) {
+                    bridge_seen_on_link = true;
                     result.data = fresh;
                     has_valid_bridge = true;
                 } else if (has_valid_bridge) {
@@ -583,6 +623,7 @@ esp_err_t desk_hud_network_start(void)
     /* 采用 WIFI_PS_MIN_MODEM，允许 STA 在 DTIM 周期内休眠射频，兼顾省电与 BLE 共存下的 TCP 握手可靠性。 */
     ESP_RETURN_ON_ERROR(esp_wifi_set_ps(WIFI_PS_MIN_MODEM), TAG, "modem power save");
 
+    weather_queue = create_result_queue(sizeof(desk_hud_weather_t));
     bridge_queue = create_result_queue(sizeof(bridge_result_t));
     kline_requests = xQueueCreate(1, sizeof(kline_request_t));
     kline_results = create_result_queue(sizeof(kline_result_t));
@@ -593,7 +634,7 @@ esp_err_t desk_hud_network_start(void)
     TaskHandle_t kline_worker = NULL;
     TaskHandle_t lyrics_worker = NULL;
     TaskHandle_t network_worker = NULL;
-    if (bridge_queue && kline_requests && kline_results && lyrics_requests && lyrics_results &&
+    if (weather_queue && bridge_queue && kline_requests && kline_results && lyrics_requests && lyrics_results &&
         wifi_requests && wifi_results &&
         xTaskCreateWithCaps(kline_task, "hud_kline", 6144, NULL, 3, &kline_worker,
                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS &&
@@ -609,7 +650,7 @@ esp_err_t desk_hud_network_start(void)
     if (lyrics_worker) vTaskDeleteWithCaps(lyrics_worker);
     if (network_worker) vTaskDelete(network_worker);
 
-    QueueHandle_t *result_queues[] = {&bridge_queue, &kline_results, &lyrics_results};
+    QueueHandle_t *result_queues[] = {&weather_queue, &bridge_queue, &kline_results, &lyrics_results};
     for (size_t i = 0; i < sizeof(result_queues) / sizeof(result_queues[0]); ++i) {
         if (*result_queues[i]) vQueueDeleteWithCaps(*result_queues[i]);
         *result_queues[i] = NULL;
@@ -635,6 +676,11 @@ bool desk_hud_network_take_time_sync(void)
 }
 
 /* 获取最新桥接结果供本地任务合并。 */
+bool desk_hud_network_read_weather(desk_hud_weather_t *out)
+{
+    return out && weather_queue && xQueueReceive(weather_queue, out, 0) == pdTRUE;
+}
+
 bool desk_hud_network_read_bridge(desk_hud_bridge_data_t *out)
 {
     static bridge_result_t result;
