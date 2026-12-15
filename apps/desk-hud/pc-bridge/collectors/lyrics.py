@@ -1,7 +1,9 @@
 # 缓存定时歌词；空结果短暂复用，方便网络恢复后重新查询。
 """Timed lyrics from NetEase Cloud Music and LRCLIB."""
 
+import ctypes
 import json
+import sys
 import re
 import threading
 import unicodedata
@@ -14,6 +16,7 @@ from .ai_status import clip
 from .remote import fetch_json
 
 
+MAX_LINES = 160
 MAX_BYTES = 8192
 MAX_QUERY_BYTES = 256
 MAX_LINE_BYTES = 160
@@ -55,9 +58,25 @@ def parse_lrc(lrc):
     return [{"ms": stamp, "text": text} for stamp, text in sorted(lines.items())]
 
 
+def simplified(value):
+    if sys.platform != "win32" or value.isascii():
+        return value
+    try:
+        mapper = ctypes.windll.kernel32.LCMapStringEx
+        flags = 0x02000000  # LCMAP_SIMPLIFIED_CHINESE
+        size = mapper("zh-CN", flags, value, -1, None, 0, None, None, 0)
+        if size:
+            buffer = ctypes.create_unicode_buffer(size)
+            if mapper("zh-CN", flags, value, -1, buffer, size, None, None, 0):
+                return buffer.value
+    except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
+        pass
+    return value
+
+
 def normalized(value):
     # 统一兼容字符、大小写及连续空白，让搜索候选可直接比较。
-    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+    return " ".join(simplified(unicodedata.normalize("NFKC", value)).casefold().split())
 
 
 def artist_names(value):
@@ -68,6 +87,7 @@ def rank_songs(songs, title, artist):
     expected_title, expected_artist = normalized(title), normalized(artist)
     expected = artist_names(expected_artist)
     ranks = {}
+    fallback = {}
     for song in songs:
         if not isinstance(song, dict) or type(song.get("id")) is not int or song["id"] <= 0:
             continue
@@ -79,6 +99,9 @@ def rank_songs(songs, title, artist):
         if title_matches or not name:
             rank = (title_matches, len(matched))
             ranks[song["id"]] = max(rank, ranks.get(song["id"], rank))
+        elif matched and "/" not in artist:
+            fallback[song["id"]] = max(len(matched), fallback.get(song["id"], 0))
+    ranks = ranks or fallback
     return sorted(ranks, key=ranks.get, reverse=True)[:3]
 
 
@@ -153,7 +176,9 @@ def encode_lyrics(title, artist, lines):
     body = bytearray(encode_json({"title": title, "artist": artist, "source": "netease"})[:-1])
     body.extend(b',"lines":[')
     separator = b""
-    for line in lines:
+    for index, line in enumerate(lines):
+        if index >= MAX_LINES:
+            break
         encoded = encode_json(line)
         # 把逗号与结尾两个字节也计入预算，整行放不下即停止，保持 JSON 完整。
         if len(body) + len(separator) + len(encoded) + 2 >= MAX_BYTES:

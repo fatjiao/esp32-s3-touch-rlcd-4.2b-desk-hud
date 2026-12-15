@@ -488,6 +488,7 @@ static void network_task(void *arg)
     int64_t last_poll = -30000000;
     int64_t next_sntp = 0;
     unsigned last_generation = 0;
+    unsigned stalled_polls = 0;
     static bridge_result_t result;
 
     for (;;) {
@@ -495,6 +496,7 @@ static void network_task(void *arg)
         unsigned generation = atomic_load(&link_generation);
         if (generation != last_generation) {
             last_generation = generation;
+            stalled_polls = 0;
             last_poll = -30000000;
             bridge_was_online = false;
         }
@@ -511,7 +513,19 @@ static void network_task(void *arg)
 
             if (now - last_poll >= (int64_t)atomic_load(&poll_ms) * 1000) {
                 result.generation = generation;
+                int64_t poll_start = esp_timer_get_time();
                 bool online = poll_bridge(&fresh);
+                if (!online && esp_timer_get_time() - poll_start >= 2500000 &&
+                    generation == atomic_load(&link_generation)) {
+                    ++stalled_polls;
+                } else {
+                    stalled_polls = 0;
+                }
+                if (stalled_polls >= 6) {
+                    ESP_LOGW(TAG, "PC Bridge TCP stalled (%u timeouts), resetting Wi-Fi", stalled_polls);
+                    stalled_polls = 0;
+                    esp_wifi_disconnect();
+                }
                 if (online && fresh.online) {
                     result.data = fresh;
                     has_valid_bridge = true;

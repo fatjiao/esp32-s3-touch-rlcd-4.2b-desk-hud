@@ -377,6 +377,16 @@ class BridgeTests(unittest.TestCase):
 
 
 class CollectorTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "需要 Windows 简繁转换")
+    def test_traditional_song_title(self):
+        self.assertEqual(lyrics.normalized("當冬夜漸暖"), lyrics.normalized("当冬夜渐暖"))
+        songs = [{"id": 1, "name": "当冬夜渐暖"}]
+        self.assertEqual(lyrics.rank_songs(songs, "當冬夜漸暖", "孙燕姿"), [1])
+
+    def test_lyrics_line_limit(self):
+        lines = [{"ms": i, "text": "a"} for i in range(170)]
+        self.assertEqual(json.loads(lyrics.encode_lyrics("t", "a", lines))["lines"], lines[:160])
+
     def test_antigravity_latest_read_only_status(self):
         updated = int(datetime(2026, 12, 9, 6, 10, tzinfo=timezone.utc).timestamp())
         cases = [("STATE_RUNNING", 0, "RUNNING"), ("WAITING", 1, "RUNNING"),

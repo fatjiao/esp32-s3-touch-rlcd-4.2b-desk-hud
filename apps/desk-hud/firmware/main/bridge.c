@@ -300,10 +300,12 @@ bool desk_hud_bridge_parse_lyrics(const char *json, desk_hud_lyrics_t *out)
         /* 时间戳须为 uint32 范围内的整数毫秒且不倒退。文本不能为空，行表和含终止符的正文必须同时装得下。 */
         if (!cJSON_IsNumber(timestamp) || !isfinite(timestamp->valuedouble) ||
             ms < 0 || ms > UINT32_MAX || (double)(uint32_t)ms != ms || length < 2 ||
-            out->count == DESK_HUD_LYRICS_MAX_LINES || length > sizeof(out->text) - used ||
             (out->count > 0 && ms < out->ms[out->count - 1])) {
             out->count = 0;
             valid = false;
+            break;
+        }
+        if (out->count == DESK_HUD_LYRICS_MAX_LINES || length > sizeof(out->text) - used) {
             break;
         }
         out->ms[out->count] = (uint32_t)ms;
