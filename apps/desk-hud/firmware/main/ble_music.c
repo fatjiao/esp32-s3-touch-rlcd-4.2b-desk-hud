@@ -1,5 +1,6 @@
 /* 通过 NimBLE 处理媒体遥控和 Apple Media Service（AMS）曲目信息。 */
 #include "ble_music.h"
+#include "cJSON.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -91,7 +92,7 @@ static uint16_t music_conn = BLE_HS_CONN_HANDLE_NONE;
 #define MAX_PEERS 2
 typedef struct {
     uint16_t handle;
-    bool active, encrypted, is_pc_data, security_requested, subscribed;
+    bool active, encrypted, is_pc_data, security_requested, subscribed, track_notify;
 } peer_t;
 
 static peer_t peers[MAX_PEERS];
@@ -99,15 +100,22 @@ static atomic_uint peer_count;
 static atomic_uint pc_conn = BLE_HS_CONN_HANDLE_NONE;
 static struct ble_npl_callout security_timer;
 static QueueHandle_t pc_data_queue;
+static QueueHandle_t pc_lyrics_queue;
+static EXT_RAM_BSS_ATTR struct {
+    desk_hud_lyrics_t lyrics;
+    char title[AMS_TEXT_CAPACITY];
+    char artist[sizeof(((desk_hud_music_state_t *)0)->artist)];
+} pc_lyrics_sample;
 static EXT_RAM_BSS_ATTR struct {
     int64_t last_rx_us;
     desk_hud_ble_pc_data_t data;
 } pc_sample;
 static EXT_RAM_BSS_ATTR struct {
-    char bytes[2048];
+    char bytes[8192];
     size_t length;
     unsigned next;
     uint8_t seq;
+    uint8_t msg_type;
     bool active;
 } rx;
 
@@ -115,6 +123,12 @@ static EXT_RAM_BSS_ATTR struct {
                                       0xb0, 0x42, 0x05, 0x73, id, 0x00, 0xa1, 0xe7)
 static const ble_uuid128_t data_service_uuid = HUD_UUID(1);
 static const ble_uuid128_t data_rx_uuid = HUD_UUID(2);
+static const ble_uuid128_t track_uuid = HUD_UUID(3);
+static uint16_t track_handle;
+static atomic_bool track_subscribed;
+static struct ble_npl_event track_event;
+static EXT_RAM_BSS_ATTR char track_json[320];
+static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
 static void reset_link(void);
 static void advertise(void);
 
@@ -138,12 +152,65 @@ bool ble_music_read_pc_data(desk_hud_ble_pc_data_t *out, int64_t *last_rx_us)
 }
 
 /* 主机任务串行处理分片，结束帧与接收时间一起入队。 */
+bool ble_music_read_pc_lyrics(desk_hud_lyrics_t *out, char *title, size_t title_cap,
+                              char *artist, size_t artist_cap)
+{
+    static EXT_RAM_BSS_ATTR typeof(pc_lyrics_sample) sample;
+    if (!pc_lyrics_queue || !xQueueReceive(pc_lyrics_queue, &sample, 0)) return false;
+    *out = sample.lyrics;
+    strlcpy(title, sample.title, title_cap);
+    strlcpy(artist, sample.artist, artist_cap);
+    return true;
+}
+
+static void copy_track(char *out)
+{
+    portENTER_CRITICAL(&state_lock);
+    strcpy(out, track_json);
+    portEXIT_CRITICAL(&state_lock);
+}
+
+static void notify_track(struct ble_npl_event *event)
+{
+    if (!track_subscribed || !ble_music_pc_connected()) return;
+    char json[sizeof(track_json)];
+    copy_track(json);
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(json, strlen(json));
+    if (om) ble_gatts_notify_custom(pc_conn, track_handle, om);
+}
+
+void ble_music_set_track_info(const char *title, const char *artist, bool connected)
+{
+    char json[sizeof(track_json)] = "{\"connected\":false}";
+    if (connected && title && *title) {
+        cJSON *root = cJSON_CreateObject();
+        if (!root || !cJSON_AddBoolToObject(root, "connected", true) ||
+            !cJSON_AddStringToObject(root, "title", title) ||
+            !cJSON_AddStringToObject(root, "artist", artist ? artist : "") ||
+            !cJSON_PrintPreallocated(root, json, sizeof(json), false))
+            strcpy(json, "{\"connected\":false}");
+        cJSON_Delete(root);
+    }
+    portENTER_CRITICAL(&state_lock);
+    bool changed = strcmp(track_json, json) != 0;
+    if (changed) strcpy(track_json, json);
+    portEXIT_CRITICAL(&state_lock);
+    if (changed && track_subscribed && ble_music_pc_connected())
+        ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &track_event);
+}
+
 static int data_write(uint16_t handle, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg)
 {
+    if (ctx->op == BLE_GATT_ACCESS_OP_READ_CHR && attr == track_handle) {
+        char json[sizeof(track_json)];
+        copy_track(json);
+        return os_mbuf_append(ctx->om, json, strlen(json)) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
+    }
     peer_t *peer = find_peer(handle);
     if (!peer || (ble_music_pc_connected() && pc_conn != handle)) return BLE_ATT_ERR_UNLIKELY;
     peer->is_pc_data = true;
     pc_conn = handle;
+    track_subscribed = peer->track_notify;
     if (music_conn == handle) {
         reset_link();
         advertise();
@@ -153,11 +220,13 @@ static int data_write(uint16_t handle, uint16_t attr, struct ble_gatt_access_ctx
     int n = OS_MBUF_PKTLEN(ctx->om) - (int)sizeof(h);
     if (n <= 0 || os_mbuf_copydata(ctx->om, 0, sizeof(h), h)) goto invalid;
     if (h[1] & 1) {
+        if (h[0] != 1 && h[0] != 2) goto invalid;
+        rx.msg_type = h[0];
         rx.active = true;
         rx.seq = h[2];
         rx.next = rx.length = 0;
     }
-    if (!rx.active || h[0] != 1 || h[1] > 3 || rx.seq != h[2] || rx.next != h[3] ||
+    if (!rx.active || h[0] != rx.msg_type || h[1] > 3 || rx.seq != h[2] || rx.next != h[3] ||
         rx.length + n >= sizeof(rx.bytes) || os_mbuf_copydata(ctx->om, 4, n, rx.bytes + rx.length) ||
         memchr(rx.bytes + rx.length, 0, n)) goto invalid;
     rx.length += n;
@@ -165,9 +234,21 @@ static int data_write(uint16_t handle, uint16_t attr, struct ble_gatt_access_ctx
     if (h[1] & 2) {
         rx.active = false;
         rx.bytes[rx.length] = 0;
-        if (!desk_hud_bridge_parse_pc_ble(rx.bytes, &pc_sample.data)) goto invalid;
-        pc_sample.last_rx_us = esp_timer_get_time();
-        xQueueOverwrite(pc_data_queue, &pc_sample);
+        if (rx.msg_type == 1) {
+            if (!desk_hud_bridge_parse_pc_ble(rx.bytes, &pc_sample.data)) goto invalid;
+            pc_sample.last_rx_us = esp_timer_get_time();
+            xQueueOverwrite(pc_data_queue, &pc_sample);
+        } else {
+            if (!desk_hud_bridge_parse_lyrics(rx.bytes, &pc_lyrics_sample.lyrics)) goto invalid;
+            cJSON *root = cJSON_Parse(rx.bytes);
+            if (!root) goto invalid;
+            const char *title = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "title"));
+            const char *artist = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "artist"));
+            strlcpy(pc_lyrics_sample.title, title ? title : "", sizeof(pc_lyrics_sample.title));
+            strlcpy(pc_lyrics_sample.artist, artist ? artist : "", sizeof(pc_lyrics_sample.artist));
+            cJSON_Delete(root);
+            xQueueOverwrite(pc_lyrics_queue, &pc_lyrics_sample);
+        }
     }
     return 0;
 invalid:
@@ -200,7 +281,6 @@ static struct {
     uint16_t service_start, service_end, notify_handle, dsc_end, cccd;
 } discovery;
 
-static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
 static desk_hud_music_state_t music_state;
 static int64_t playback_updated_us;
 static double playback_rate;
@@ -361,6 +441,8 @@ static const struct ble_gatt_svc_def services[] = {
         .characteristics = (const struct ble_gatt_chr_def[]){
             {.uuid = &data_rx_uuid.u, .access_cb = data_write,
              .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP},
+            {.uuid = &track_uuid.u, .access_cb = data_write, .val_handle = &track_handle,
+             .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY},
             {0},
         },
     },
@@ -838,6 +920,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             --peer_count;
         }
         if (handle == pc_conn) {
+            track_subscribed = false;
             pc_conn = BLE_HS_CONN_HANDLE_NONE;
             rx.active = false;
         }
@@ -863,6 +946,9 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     }
     case BLE_GAP_EVENT_SUBSCRIBE: {
         peer_t *peer = find_peer(event->subscribe.conn_handle);
+        if (peer && event->subscribe.attr_handle == track_handle)
+            peer->track_notify = event->subscribe.cur_notify;
+        if (peer && peer->handle == pc_conn) track_subscribed = peer->track_notify;
         if (peer && event->subscribe.attr_handle == report_handle) {
             peer->subscribed = event->subscribe.cur_notify;
             if (peer->handle == music_conn) {
@@ -911,6 +997,7 @@ static void host_reset(int reason)
     memset(peers, 0, sizeof(peers));
     peer_count = 0;
     pc_conn = BLE_HS_CONN_HANDLE_NONE;
+    track_subscribed = false;
     rx.active = false;
 }
 
@@ -961,16 +1048,20 @@ esp_err_t ble_music_init(void)
 
     command_queue = xQueueCreate(8, sizeof(desk_hud_music_command_t));
     pc_data_queue = xQueueCreateWithCaps(1, sizeof(pc_sample), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!command_queue || !pc_data_queue) {
+    pc_lyrics_queue = xQueueCreateWithCaps(1, sizeof(pc_lyrics_sample), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!command_queue || !pc_data_queue || !pc_lyrics_queue) {
         if (command_queue) vQueueDelete(command_queue);
         if (pc_data_queue) vQueueDeleteWithCaps(pc_data_queue);
-        command_queue = pc_data_queue = NULL;
+        if (pc_lyrics_queue) vQueueDeleteWithCaps(pc_lyrics_queue);
+        command_queue = pc_data_queue = pc_lyrics_queue = NULL;
         nimble_port_deinit();
         return ESP_ERR_NO_MEM;
     }
     ble_npl_callout_init(&security_timer, nimble_port_get_dflt_eventq(), delayed_security, NULL);
     ble_store_config_init();
     ble_npl_event_init(&command_event, dispatch_commands, NULL);
+    strcpy(track_json, "{}");
+    ble_npl_event_init(&track_event, notify_track, NULL);
     nimble_port_freertos_init(host_task);
     return ESP_OK;
 }

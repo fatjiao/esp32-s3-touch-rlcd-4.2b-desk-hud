@@ -10,10 +10,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server
 from collectors import ai_usage
 from datetime import date
-from ble_push import chunk_payload
+from ble_push import chunk_payload, fit_lyrics_payload
 
 
 class BleTests(unittest.TestCase):
+    def test_lyrics_frames(self):
+        lines = [{"ms": i * 1000, "text": "月光" * 10} for i in range(120)]
+        raw = json.dumps({"lines": lines}).encode()
+        payload = fit_lyrics_payload(raw, "歌", "艺人")
+        self.assertLessEqual(len(payload), 7800)
+        frames = chunk_payload(payload, 180, 42, msg_type=2)
+        self.assertGreater(len(frames), 1)
+        for i, frame in enumerate(frames):
+            flags = int(i == 0) | (2 if i == len(frames) - 1 else 0)
+            self.assertEqual(frame[:4], bytes((2, flags, 42, i)))
+        decoded = json.loads(b"".join(frame[4:] for frame in frames))
+        count = len(decoded["lines"])
+        self.assertTrue(0 < count < len(lines))
+        self.assertEqual(decoded, {"lines": lines[:count], "title": "歌", "artist": "艺人"})
+        self.assertEqual(json.loads(fit_lyrics_payload(raw, "歌", "艺人", len(payload))) , decoded)
+
+    def test_empty_lyrics(self):
+        self.assertEqual(fit_lyrics_payload(b'{"lines":[]}', "song", ""), b"")
+        self.assertEqual(fit_lyrics_payload(b'{"lines":[{"ms":0,"text":"line"}]}', "song", "", 10), b"")
+
     def test_frames(self):
         self.assertEqual(chunk_payload(b"x", seq=257), [bytes((1, 3, 1, 0)) + b"x"])
         payload = bytes(range(251)) * 2

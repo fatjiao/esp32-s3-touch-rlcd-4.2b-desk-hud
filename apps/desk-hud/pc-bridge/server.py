@@ -278,7 +278,7 @@ def main():
     with make_server(config) as server:
         if config.get("ble_enabled", True) and not args.no_ble:
             BlePusher(config.get("ble_device_name", "fatjiao DeskHUD"),
-                      server.bridge.ble_payload, encode_json).start()
+                      server.bridge.ble_payload, encode_json, lyrics_reader=server.bridge.lyrics.read).start()
         host, port = server.server_address
         print(f"Desk HUD listening on http://{host}:{port}/", flush=True)
         try:

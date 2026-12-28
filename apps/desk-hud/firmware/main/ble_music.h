@@ -19,6 +19,9 @@ void ble_music_set_battery(uint8_t percent, bool valid);
 /* 读取最近一帧电脑快照及其接收时间。 */
 bool ble_music_read_pc_data(desk_hud_ble_pc_data_t *out, int64_t *last_rx_us);
 bool ble_music_pc_connected(void);
+void ble_music_set_track_info(const char *title, const char *artist, bool connected);
+bool ble_music_read_pc_lyrics(desk_hud_lyrics_t *out, char *title, size_t title_cap,
+                              char *artist, size_t artist_cap);
 bool ble_music_any_connected(void);
 
 #endif

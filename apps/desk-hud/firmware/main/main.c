@@ -368,6 +368,7 @@ static void local_task(void *arg)
             }
             if (music.connected != current.connected || strcmp(music.title, current.title) != 0 ||
                 strcmp(music.artist, current.artist) != 0) {
+                ble_music_set_track_info(current.title, current.artist, current.connected);
                 lyrics.count = 0;
                 lyrics_dirty = true;
                 lyrics_waiting = false;
@@ -385,6 +386,16 @@ static void local_task(void *arg)
                 lyrics_waiting = false;
                 if (next_lyrics) next_lyrics = now + 8000000;
                 lyrics_dirty = true;
+            }
+            static EXT_RAM_BSS_ATTR desk_hud_lyrics_t ble_lyrics;
+            char b_title[sizeof(current.title)], b_artist[sizeof(current.artist)];
+            if (ble_music_read_pc_lyrics(&ble_lyrics, b_title, sizeof(b_title), b_artist, sizeof(b_artist)) &&
+                current.connected && current.title[0] && ble_lyrics.count &&
+                (!b_title[0] || strcmp(b_title, current.title) == 0) &&
+                (!b_artist[0] || strcmp(b_artist, current.artist) == 0)) {
+                lyrics = ble_lyrics;
+                lyrics_dirty = true;
+                lyrics_waiting = false;
             }
             music = current;
             music_dirty = true;
