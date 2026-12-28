@@ -72,7 +72,7 @@ class BlePusher(threading.Thread):
                     track = client.services.get_characteristic(TRACK_CHAR_UUID)
                     failures = 0
                     await self._exchange(size, lambda: client.is_connected,
-                                         lambda frame: client.write_gatt_char(CHAR_UUID, frame, response=False),
+                                         lambda frame: client.write_gatt_char(CHAR_UUID, frame, response=True),
                                          (lambda: client.read_gatt_char(track, use_cached=False)) if track else None)
                 raise OSError("Desk HUD disconnected")
             except (ble_error, OSError, TimeoutError) as exc:
@@ -126,9 +126,9 @@ class BlePusher(threading.Thread):
                     buf = writer.detach_buffer()
                 finally:
                     writer.close()
-                status = await chars[CHAR_UUID].write_value_async(buf, GattWriteOption.WRITE_WITHOUT_RESPONSE)
-                if status:
-                    raise OSError(f"Desk HUD write failed ({status})")
+                res = await chars[CHAR_UUID].write_value_with_result_async(buf, GattWriteOption.WRITE_WITH_RESPONSE)
+                if res.status != 0:
+                    raise OSError(f"Desk HUD write failed ({res.status}, {res.protocol_error})")
 
             async def read():
                 result = await chars[TRACK_CHAR_UUID].read_value_async(BluetoothCacheMode.UNCACHED)
