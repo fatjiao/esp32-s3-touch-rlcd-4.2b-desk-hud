@@ -9,6 +9,7 @@
 #include "ble_music.h"
 #include "bsp/esp32_s3_touch_rlcd_4_2b.h"
 #include "desk_hud_ui.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_pm.h"
@@ -108,7 +109,7 @@ static bool system_synced, rtc_write_pending, rtc_ready;
 
 static void update_bridge(desk_hud_snapshot_t *state)
 {
-    static desk_hud_bridge_data_t remote;
+    static EXT_RAM_BSS_ATTR desk_hud_bridge_data_t remote;
     if (!desk_hud_network_read_bridge(&remote)) {
         remote.online = false;
         if (remote.weather.valid) remote.weather.stale = true;
@@ -123,14 +124,14 @@ static void update_bridge(desk_hud_snapshot_t *state)
     state->pc = remote.online ? remote.pc : (desk_hud_pc_stats_t){0};
     state->ai_status = remote.ai_status;
     state->ai_usage = remote.ai_usage;
-    static desk_hud_quote_t direct_market[DESK_HUD_MARKET_MAX];
+    static EXT_RAM_BSS_ATTR desk_hud_quote_t direct_market[DESK_HUD_MARKET_MAX];
     static uint8_t direct_market_count;
     desk_hud_network_read_market(direct_market, &direct_market_count);
     bool use_direct = direct_market_count && !(remote.online && remote.market_count);
     memcpy(state->market, use_direct ? direct_market : remote.market, sizeof(state->market));
     state->market_count = use_direct ? direct_market_count : remote.market_count;
     state->bridge_online = remote.online;
-    static desk_hud_ble_pc_data_t ble_pc;
+    static EXT_RAM_BSS_ATTR desk_hud_ble_pc_data_t ble_pc;
     static int64_t last_ble_rx_us;
     ble_music_read_pc_data(&ble_pc, &last_ble_rx_us);
     bool ble_fresh = last_ble_rx_us > 0 && esp_timer_get_time() - last_ble_rx_us <= 30000000LL;
@@ -161,10 +162,7 @@ static void request_kline(const char *symbol, const char *interval)
 /* 将异步返回的行情结果交给图表。 */
 static void update_kline(void)
 {
-    #ifdef ESP_PLATFORM
-    EXT_RAM_BSS_ATTR
-#endif
-    static desk_hud_kline_t kline;
+    static EXT_RAM_BSS_ATTR desk_hud_kline_t kline;
     if (desk_hud_network_read_kline(&kline)) {
         if (kline.count > 0) {
             desk_hud_ui_set_kline(&kline);
@@ -279,7 +277,8 @@ static void local_task(void *arg)
     bool sht_ready = check_peripheral("SHTC3 init", shtc3_init());
     bool button_ready = check_peripheral("USER init", bsp_user_button_init());
 
-    static desk_hud_snapshot_t state = {.device.wifi_valid = true};
+    static EXT_RAM_BSS_ATTR desk_hud_snapshot_t state;
+    state.device.wifi_valid = true;
     uint32_t handled_presses = 0;
     int64_t last_touch = bsp_touch_get_last_activity_us();
     bool redraw = true;
@@ -291,7 +290,7 @@ static void local_task(void *arg)
     int64_t next_rtc_write = 0;
     int64_t next_music = 0;
     desk_hud_music_state_t music = {0};
-    static desk_hud_lyrics_t lyrics;
+    static EXT_RAM_BSS_ATTR desk_hud_lyrics_t lyrics;
     bool music_dirty = false;
     bool lyrics_dirty = false;
     unsigned lyrics_attempts = 0;

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_event.h"
 #if __has_include("esp_crt_bundle.h")
@@ -245,7 +246,7 @@ static bool fetch_http(const char *url, int timeout_ms, const char *referer, con
 
 static bool poll_bridge(desk_hud_bridge_data_t *out)
 {
-    static char body[BRIDGE_BODY_CAPACITY];
+    static EXT_RAM_BSS_ATTR char body[BRIDGE_BODY_CAPACITY];
     return fetch_http(CONFIG_DESK_HUD_BRIDGE_URL, 4500, NULL, NULL, body, sizeof(body)) &&
            desk_hud_bridge_parse(body, out) && out->online;
 }
@@ -268,10 +269,7 @@ static int bridge_origin_length(void)
 /* 获取指定标的和周期的蜡烛数据。 */
 static bool fetch_kline(const char *symbol, const char *interval, desk_hud_kline_t *out)
 {
-    #ifdef ESP_PLATFORM
-    EXT_RAM_BSS_ATTR
-#endif
-    static char body[KLINE_BODY_CAPACITY];
+    static EXT_RAM_BSS_ATTR char body[KLINE_BODY_CAPACITY];
     int origin_length = bridge_origin_length();
     if (!origin_length) return false;
     char url[sizeof(CONFIG_DESK_HUD_BRIDGE_URL) + 48];
@@ -302,7 +300,7 @@ static void url_encode(const char *value, char *out)
 /* 根据曲目信息请求同步歌词。 */
 static bool fetch_lyrics(const lyrics_request_t *request, desk_hud_lyrics_t *out)
 {
-    static char body[DESK_HUD_LYRICS_BODY_CAPACITY];
+    static EXT_RAM_BSS_ATTR char body[DESK_HUD_LYRICS_BODY_CAPACITY];
     char title[3 * DESK_HUD_MUSIC_METADATA_BYTES];
     char artist[3 * DESK_HUD_MUSIC_METADATA_BYTES];
     char url[sizeof(CONFIG_DESK_HUD_BRIDGE_URL) + sizeof(title) + sizeof(artist) + 40];
@@ -343,7 +341,7 @@ static void lyrics_task(void *arg)
 {
     (void)arg;
     lyrics_request_t request;
-    static lyrics_result_t result;
+    static EXT_RAM_BSS_ATTR lyrics_result_t result;
 
     for (;;) {
         if (xQueueReceive(lyrics_requests, &request, portMAX_DELAY) != pdTRUE) continue;
@@ -390,10 +388,7 @@ static bool fetch_direct_kline(const kline_request_t *request, desk_hud_kline_t 
 static void kline_task(void *arg)
 {
     (void)arg;
-    #ifdef ESP_PLATFORM
-    EXT_RAM_BSS_ATTR
-#endif
-    static kline_result_t result;
+    static EXT_RAM_BSS_ATTR kline_result_t result;
     kline_request_t request;
 
     for (;;) {
@@ -642,7 +637,7 @@ static void wifi_task(void *arg)
 /* 周期性获取桥接快照。 */
 static bool fetch_weather(desk_hud_weather_t *out)
 {
-    static char body[1536];
+    static EXT_RAM_BSS_ATTR char body[1536];
     return fetch_http(CONFIG_DESK_HUD_WEATHER_URL, 5000, NULL, NULL, body, sizeof(body)) &&
            desk_hud_bridge_parse_open_meteo(body, CONFIG_DESK_HUD_WEATHER_CITY,
                                             CONFIG_DESK_HUD_WEATHER_CITY_ZH, out);
@@ -665,7 +660,7 @@ static void network_task(void *arg)
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     sntp.sync_cb = time_synced;
     bool sntp_started = false;
-    static desk_hud_bridge_data_t fresh;
+    static EXT_RAM_BSS_ATTR desk_hud_bridge_data_t fresh;
     bool has_valid_bridge = false;
     bool bridge_was_online = false;
     int64_t last_poll = -30000000;
@@ -674,10 +669,10 @@ static void network_task(void *arg)
     desk_hud_weather_t weather = {0};
     int64_t next_weather = 0;
     int64_t next_market = 0;
-    static market_result_t market;
+    static EXT_RAM_BSS_ATTR market_result_t market;
     bool slow_poll = false;
     unsigned stalled_polls = 0;
-    static bridge_result_t result;
+    static EXT_RAM_BSS_ATTR bridge_result_t result;
 
     for (;;) {
         int64_t now = esp_timer_get_time();
@@ -721,8 +716,8 @@ static void network_task(void *arg)
             }
 
             if (now >= next_market) {
-                static char body[4096];
-                static market_result_t sample;
+                static EXT_RAM_BSS_ATTR char body[4096];
+                static EXT_RAM_BSS_ATTR market_result_t sample;
                 bool ok = fetch_http("https://hq.sinajs.cn/list=hf_NQ,hf_ES,hf_BTC,hf_GC,hf_HSI,nf_IF0,nf_IM0",
                                      5000, SINA_REFERER, BROWSER_AGENT, body, sizeof(body)) &&
                           desk_hud_bridge_parse_sina_quotes(body, sample.rows, &sample.count,
@@ -826,7 +821,7 @@ esp_err_t desk_hud_network_start(void)
     lyrics_requests = xQueueCreate(1, sizeof(lyrics_request_t));
     lyrics_results = create_result_queue(sizeof(lyrics_result_t));
     wifi_requests = xQueueCreate(2, sizeof(wifi_request_t));
-    wifi_results = xQueueCreate(1, sizeof(desk_hud_wifi_state_t));
+    wifi_results = create_result_queue(sizeof(desk_hud_wifi_state_t));
     TaskHandle_t kline_worker = NULL;
     TaskHandle_t lyrics_worker = NULL;
     TaskHandle_t network_worker = NULL;
@@ -836,7 +831,8 @@ esp_err_t desk_hud_network_start(void)
                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS &&
         xTaskCreateWithCaps(lyrics_task, "hud_lyrics", 8192, NULL, 3, &lyrics_worker,
                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS &&
-        xTaskCreate(network_task, "hud_network", 8192, NULL, 3, &network_worker) == pdPASS &&
+        xTaskCreateWithCaps(network_task, "hud_network", 8192, NULL, 3, &network_worker,
+                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS &&
         xTaskCreate(wifi_task, "hud_wifi", 4096, configured ? (void *)1 : NULL, 3, NULL) == pdPASS) {
         atomic_store(&network_ready, true);
         return ESP_OK;
@@ -844,14 +840,14 @@ esp_err_t desk_hud_network_start(void)
 
     if (kline_worker) vTaskDeleteWithCaps(kline_worker);
     if (lyrics_worker) vTaskDeleteWithCaps(lyrics_worker);
-    if (network_worker) vTaskDelete(network_worker);
+    if (network_worker) vTaskDeleteWithCaps(network_worker);
 
-    QueueHandle_t *result_queues[] = {&market_queue, &weather_queue, &bridge_queue, &kline_results, &lyrics_results};
+    QueueHandle_t *result_queues[] = {&market_queue, &weather_queue, &bridge_queue, &kline_results, &lyrics_results, &wifi_results};
     for (size_t i = 0; i < sizeof(result_queues) / sizeof(result_queues[0]); ++i) {
         if (*result_queues[i]) vQueueDeleteWithCaps(*result_queues[i]);
         *result_queues[i] = NULL;
     }
-    QueueHandle_t *queues[] = {&kline_requests, &lyrics_requests, &wifi_requests, &wifi_results};
+    QueueHandle_t *queues[] = {&kline_requests, &lyrics_requests, &wifi_requests};
     for (size_t i = 0; i < sizeof(queues) / sizeof(queues[0]); ++i) {
         if (*queues[i]) vQueueDelete(*queues[i]);
         *queues[i] = NULL;
@@ -879,7 +875,7 @@ bool desk_hud_network_read_weather(desk_hud_weather_t *out)
 
 bool desk_hud_network_read_bridge(desk_hud_bridge_data_t *out)
 {
-    static bridge_result_t result;
+    static EXT_RAM_BSS_ATTR bridge_result_t result;
     if (!bridge_queue || !atomic_load(&connected) ||
         xQueuePeek(bridge_queue, &result, 0) != pdTRUE ||
         result.generation != atomic_load(&link_generation)) {
@@ -917,10 +913,7 @@ bool desk_hud_network_kline_pending(void)
 /* 取回当前请求的图表数据。 */
 bool desk_hud_network_read_kline(desk_hud_kline_t *out)
 {
-    #ifdef ESP_PLATFORM
-    EXT_RAM_BSS_ATTR
-#endif
-    static kline_result_t result;
+    static EXT_RAM_BSS_ATTR kline_result_t result;
     if (!kline_results || xQueueReceive(kline_results, &result, 0) != pdTRUE ||
         result.generation != atomic_load(&kline_generation)) {
         return false;
@@ -973,7 +966,7 @@ bool desk_hud_network_request_lyrics(const char *title, const char *artist)
 /* 获取与当前请求匹配的歌词结果。 */
 bool desk_hud_network_read_lyrics(desk_hud_lyrics_t *out)
 {
-    static lyrics_result_t result;
+    static EXT_RAM_BSS_ATTR lyrics_result_t result;
     if (!lyrics_results || xQueueReceive(lyrics_results, &result, 0) != pdTRUE ||
         result.generation != atomic_load(&lyrics_generation)) return false;
     *out = result.data;
@@ -982,7 +975,7 @@ bool desk_hud_network_read_lyrics(desk_hud_lyrics_t *out)
 
 bool desk_hud_network_read_market(desk_hud_quote_t *rows, uint8_t *count)
 {
-    static market_result_t result;
+    static EXT_RAM_BSS_ATTR market_result_t result;
     if (!rows || !count || !market_queue || xQueueReceive(market_queue, &result, 0) != pdTRUE) return false;
     memcpy(rows, result.rows, result.count * sizeof(*rows));
     *count = result.count;

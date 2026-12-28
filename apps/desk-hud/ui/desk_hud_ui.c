@@ -8,6 +8,9 @@
 
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"
+#define HUD_EXT_BSS EXT_RAM_BSS_ATTR
+#else
+#define HUD_EXT_BSS
 #endif
 
 LV_FONT_DECLARE(desk_hud_font_cn_14);
@@ -154,7 +157,7 @@ static const lv_image_dsc_t halftone_image = {
     .data = halftone_pixels,
 };
 
-static struct {
+static HUD_EXT_BSS struct {
     lv_obj_t *root, *view, *tiles[PAGE_COUNT], *nav[PAGE_COUNT], *page_tag, *pill, *bt, *bt_alert, *wifi, *wifi_alert;
     lv_obj_t *battery, *battery_fill, *battery_bolt;
     lv_obj_t *clock, *seconds, *date, *weekday, *home_system;
@@ -208,10 +211,7 @@ static struct {
     bool month, lyrics_loading;
 } ui;
 
-#ifdef ESP_PLATFORM
-EXT_RAM_BSS_ATTR
-#endif
-static desk_hud_lyrics_t music_lyrics;
+static HUD_EXT_BSS desk_hud_lyrics_t music_lyrics;
 
 /* 反转黑白样式。 */
 static void invert(lv_obj_t *obj, bool inverted)

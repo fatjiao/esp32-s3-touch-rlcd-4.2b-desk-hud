@@ -6,9 +6,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/queue.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
@@ -96,11 +99,11 @@ static atomic_uint peer_count;
 static atomic_uint pc_conn = BLE_HS_CONN_HANDLE_NONE;
 static struct ble_npl_callout security_timer;
 static QueueHandle_t pc_data_queue;
-static struct {
+static EXT_RAM_BSS_ATTR struct {
     int64_t last_rx_us;
     desk_hud_ble_pc_data_t data;
 } pc_sample;
-static struct {
+static EXT_RAM_BSS_ATTR struct {
     char bytes[2048];
     size_t length;
     unsigned next;
@@ -127,7 +130,7 @@ bool ble_music_pc_connected(void) { return atomic_load(&pc_conn) != BLE_HS_CONN_
 
 bool ble_music_read_pc_data(desk_hud_ble_pc_data_t *out, int64_t *last_rx_us)
 {
-    static typeof(pc_sample) sample;
+    static EXT_RAM_BSS_ATTR typeof(pc_sample) sample;
     if (!out || !last_rx_us || !pc_data_queue || !xQueueReceive(pc_data_queue, &sample, 0)) return false;
     *out = sample.data;
     *last_rx_us = sample.last_rx_us;
@@ -957,10 +960,10 @@ esp_err_t ble_music_init(void)
     }
 
     command_queue = xQueueCreate(8, sizeof(desk_hud_music_command_t));
-    pc_data_queue = xQueueCreate(1, sizeof(pc_sample));
+    pc_data_queue = xQueueCreateWithCaps(1, sizeof(pc_sample), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!command_queue || !pc_data_queue) {
         if (command_queue) vQueueDelete(command_queue);
-        if (pc_data_queue) vQueueDelete(pc_data_queue);
+        if (pc_data_queue) vQueueDeleteWithCaps(pc_data_queue);
         command_queue = pc_data_queue = NULL;
         nimble_port_deinit();
         return ESP_ERR_NO_MEM;
