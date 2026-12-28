@@ -1,12 +1,19 @@
 /* 管理 Wi-Fi、SNTP 与 HTTP 桥接请求，通过任务和队列交付异步结果。 */
 #include "network.h"
 
+#include <limits.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "esp_check.h"
 #include "esp_event.h"
+#if __has_include("esp_crt_bundle.h")
+#include "esp_crt_bundle.h"
+#else
+/* IDF 6 keeps the bundle header private to the HTTP client's TLS dependency. */
+extern esp_err_t esp_crt_bundle_attach(void *conf);
+#endif
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
@@ -29,6 +36,48 @@
 #define WIFI_NVS_KEY "credentials"
 
 static const char *TAG = "desk_hud_net";
+static atomic_int power_mode = DESK_HUD_WIFI_POWER_ONDEMAND;
+static atomic_bool sleeping, keep_awake, wake_requested, clock_ready;
+static atomic_uint market_generation = UINT_MAX;
+static atomic_bool bridge_seen_on_link;
+static EXT_RAM_BSS_ATTR char direct_kline_body[327680];
+static EXT_RAM_BSS_ATTR char direct_lyrics_body[32768];
+
+#define SINA_REFERER "https://finance.sina.com.cn"
+#define BROWSER_AGENT "Mozilla/5.0"
+#define SINA_CHART "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var/"
+
+typedef struct {
+    desk_hud_quote_t rows[DESK_HUD_MARKET_MAX];
+    uint8_t count;
+} market_result_t;
+static QueueHandle_t market_queue;
+static atomic_uint weather_generation = UINT_MAX;
+
+void desk_hud_network_wake_now(void) { atomic_store(&wake_requested, true); }
+bool desk_hud_network_is_sleeping(void) { return atomic_load(&sleeping); }
+desk_hud_wifi_power_mode_t desk_hud_network_get_power_mode(void) { return atomic_load(&power_mode); }
+
+void desk_hud_network_set_activity_hints(bool usb_connected, bool need_live_net)
+{
+    atomic_store(&keep_awake, usb_connected || need_live_net);
+}
+
+void desk_hud_network_set_power_mode(desk_hud_wifi_power_mode_t mode)
+{
+    if ((unsigned)mode > DESK_HUD_WIFI_POWER_BLE_ONLY) return;
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(WIFI_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        err = nvs_set_u8(handle, "power_mode", mode);
+        if (err == ESP_OK) err = nvs_commit(handle);
+        nvs_close(handle);
+    }
+    if (err != ESP_OK) ESP_LOGW(TAG, "Wi-Fi mode save: %s", esp_err_to_name(err));
+    atomic_store(&power_mode, mode);
+    desk_hud_network_wake_now();
+}
+
 static atomic_bool network_ready;
 static atomic_bool connected;
 static atomic_bool reconnect = true;
@@ -114,6 +163,7 @@ static void network_event(void *arg, esp_event_base_t base, int32_t id, void *da
     /* 获得 IP 才可进行 HTTP 轮询；扫描完成和断开连接另行处理，避免把扫描成功当成联网成功。 */
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *ev = (const ip_event_got_ip_t *)data;
+        atomic_store(&clock_ready, false);
         atomic_store(&connected, true);
         ESP_LOGI(TAG, "Wi-Fi connected, IP=" IPSTR, IP2STR(&ev->ip_info.ip));
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
@@ -137,6 +187,7 @@ static void network_event(void *arg, esp_event_base_t base, int32_t id, void *da
 static void time_synced(struct timeval *tv)
 {
     (void)tv;
+    atomic_store(&clock_ready, true);
     atomic_store(&time_sync_pending, true);
 }
 
@@ -158,7 +209,8 @@ static esp_err_t http_event(esp_http_client_event_t *event)
 }
 
 /* 收集 HTTP 响应正文，供对应的数据解析器读取。 */
-static bool fetch_body(const char *url, int timeout_ms, char *body, size_t capacity)
+static bool fetch_http(const char *url, int timeout_ms, const char *referer, const char *user_agent,
+                       char *body, size_t capacity)
 {
     http_response_t response = {.body = body, .capacity = capacity};
     const esp_http_client_config_t config = {
@@ -166,6 +218,8 @@ static bool fetch_body(const char *url, int timeout_ms, char *body, size_t capac
         .timeout_ms = timeout_ms,
         /* 为编码后较长的歌词请求 URL 预留发送空间，避免请求行被截断。 */
         /* 发送侧预留 1536 字节以容纳请求行和请求头，中文歌名按 UTF-8 字节转义后 URL 会明显变长。 */
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .buffer_size = 2048,
         .buffer_size_tx = 1536,
         .disable_auto_redirect = true,
         .event_handler = http_event,
@@ -176,6 +230,8 @@ static bool fetch_body(const char *url, int timeout_ms, char *body, size_t capac
         return false;
     }
 
+    if (referer) esp_http_client_set_header(client, "Referer", referer);
+    if (user_agent) esp_http_client_set_header(client, "User-Agent", user_agent);
     esp_err_t err = esp_http_client_perform(client);
     bool success = err == ESP_OK && esp_http_client_get_status_code(client) == 200 &&
                    esp_http_client_is_complete_data_received(client) && !response.overflow &&
@@ -190,7 +246,7 @@ static bool fetch_body(const char *url, int timeout_ms, char *body, size_t capac
 static bool poll_bridge(desk_hud_bridge_data_t *out)
 {
     static char body[BRIDGE_BODY_CAPACITY];
-    return fetch_body(CONFIG_DESK_HUD_BRIDGE_URL, 4500, body, sizeof(body)) &&
+    return fetch_http(CONFIG_DESK_HUD_BRIDGE_URL, 4500, NULL, NULL, body, sizeof(body)) &&
            desk_hud_bridge_parse(body, out) && out->online;
 }
 
@@ -222,7 +278,7 @@ static bool fetch_kline(const char *symbol, const char *interval, desk_hud_kline
     int length = snprintf(url, sizeof(url), "%.*s/api/v1/kline?symbol=%s&interval=%s&limit=%d",
                           origin_length, CONFIG_DESK_HUD_BRIDGE_URL, symbol, interval, DESK_HUD_KLINE_MAX_CANDLES);
     return length > 0 && (size_t)length < sizeof(url) &&
-           fetch_body(url, 12000, body, sizeof(body)) &&
+           fetch_http(url, 12000, NULL, NULL, body, sizeof(body)) &&
            desk_hud_bridge_parse_kline(body, symbol, out) && strcmp(interval, out->interval) == 0;
 }
 
@@ -258,11 +314,31 @@ static bool fetch_lyrics(const lyrics_request_t *request, desk_hud_lyrics_t *out
     int length = snprintf(url, sizeof(url), "%.*s/api/v1/lyrics?title=%s&artist=%s",
                           origin_length, CONFIG_DESK_HUD_BRIDGE_URL, title, artist);
     return length > 0 && (size_t)length < sizeof(url) &&
-           fetch_body(url, 15000, body, sizeof(body)) && desk_hud_bridge_parse_lyrics(body, out);
+           fetch_http(url, 15000, NULL, NULL, body, sizeof(body)) && desk_hud_bridge_parse_lyrics(body, out);
 }
 
 /* 在后台处理歌词请求，避免 HTTP 等待阻塞界面。 */
 /* 在独立任务中消费歌词请求并发布带代次的结果。 */
+static bool fetch_direct_lyrics(const lyrics_request_t *request, desk_hud_lyrics_t *out)
+{
+    char title[3 * DESK_HUD_MUSIC_METADATA_BYTES], artist[sizeof(title)];
+    char url[sizeof(title) + sizeof(artist) + 100], id[24];
+    url_encode(request->title, title);
+    url_encode(request->artist, artist);
+    snprintf(url, sizeof(url), "https://music.163.com/api/search/get/web?s=%s%%20%s&type=1&limit=3", title, artist);
+    char *body = direct_lyrics_body;
+    size_t cap = sizeof(direct_lyrics_body);
+    if (fetch_http(url, 5000, "https://music.163.com/", BROWSER_AGENT, body, cap) &&
+        desk_hud_bridge_parse_netease_search_id(body, id, sizeof(id))) {
+        snprintf(url, sizeof(url), "https://music.163.com/api/song/lyric?id=%s&lv=1&tv=-1", id);
+        if (fetch_http(url, 5000, "https://music.163.com/", BROWSER_AGENT, body, cap) &&
+            desk_hud_bridge_parse_netease_lyric(body, out)) return true;
+    }
+    snprintf(url, sizeof(url), "https://lrclib.net/api/search?track_name=%s&artist_name=%s", title, artist);
+    return fetch_http(url, 5000, NULL, "DeskHUD/1.0", body, cap) &&
+           desk_hud_bridge_parse_lrclib_search(body, out);
+}
+
 static void lyrics_task(void *arg)
 {
     (void)arg;
@@ -272,7 +348,9 @@ static void lyrics_task(void *arg)
     for (;;) {
         if (xQueueReceive(lyrics_requests, &request, portMAX_DELAY) != pdTRUE) continue;
         result.generation = request.generation;
-        if (!atomic_load(&connected) || !fetch_lyrics(&request, &result.data)) {
+        if (!atomic_load(&connected) ||
+            (!(atomic_load(&bridge_seen_on_link) && fetch_lyrics(&request, &result.data) && result.data.count) &&
+             !fetch_direct_lyrics(&request, &result.data))) {
             result.data.count = 0;
         }
         if (request.generation == atomic_load(&lyrics_generation)) {
@@ -282,6 +360,33 @@ static void lyrics_task(void *arg)
 }
 
 /* 在后台按请求获取指定行情序列。 */
+static bool fetch_direct_kline(const kline_request_t *request, desk_hud_kline_t *out)
+{
+    const char *symbol = request->symbol, *interval = request->interval;
+    bool daily = strcmp(interval, "1d") == 0;
+    bool inner = !strcmp(symbol, "IF") || !strcmp(symbol, "IM");
+    char url[192];
+    char *body = direct_kline_body;
+    size_t cap = sizeof(direct_kline_body);
+    if (inner || !daily) {
+        if (inner && daily)
+            snprintf(url, sizeof(url), SINA_CHART "InnerFuturesNewService.getDailyKLine?symbol=%s0", symbol);
+        else if (inner)
+            snprintf(url, sizeof(url), SINA_CHART "InnerFuturesNewService.getFewMinLine?symbol=%s0&type=5", symbol);
+        else
+            snprintf(url, sizeof(url), SINA_CHART "GlobalFuturesService.getGlobalFuturesMinLine?symbol=%s", symbol);
+        bool ok = fetch_http(url, 12000, SINA_REFERER, BROWSER_AGENT, body, cap) &&
+                  desk_hud_bridge_parse_sina_kline(body, symbol, interval, out);
+        if (inner) return ok;
+        if (ok && out->count >= 4) return true;
+    }
+    bool hsi = !strcmp(symbol, "HSI");
+    snprintf(url, sizeof(url), "https://query1.finance.yahoo.com/v8/finance/chart/%s%s?interval=%s&range=%s",
+             hsi ? "%5EHSI" : symbol, hsi ? "" : "=F", interval, daily ? "6mo" : "1d");
+    return fetch_http(url, 12000, NULL, BROWSER_AGENT, body, cap) &&
+           desk_hud_bridge_parse_yahoo_kline(body, symbol, interval, out);
+}
+
 static void kline_task(void *arg)
 {
     (void)arg;
@@ -296,7 +401,9 @@ static void kline_task(void *arg)
             continue;
         }
         result.generation = request.generation;
-        if (!atomic_load(&connected) || !fetch_kline(request.symbol, request.interval, &result.data)) {
+        if (!atomic_load(&connected) ||
+            (!(atomic_load(&bridge_seen_on_link) && fetch_kline(request.symbol, request.interval, &result.data)) &&
+             !fetch_direct_kline(&request, &result.data))) {
             result.data = (desk_hud_kline_t){0};
             strcpy(result.data.interval, request.interval);
             strcpy(result.data.symbol, request.symbol);
@@ -395,6 +502,48 @@ static void finish_scan(desk_hud_wifi_state_t *state, bool success)
     publish_wifi(state, success ? DESK_HUD_WIFI_SCAN_READY : DESK_HUD_WIFI_SCAN_FAILED);
 }
 
+/* 仅由配网任务切换射频状态，扫描和试连期间保持开启。 */
+static bool update_radio(int64_t now, bool manual)
+{
+    static int64_t wake_start, next_wake, online_since;
+    bool online = atomic_load(&connected);
+    if (!online) online_since = 0;
+    else if (!online_since) online_since = now;
+    bool wake = atomic_exchange(&wake_requested, false);
+    desk_hud_wifi_power_mode_t mode = desk_hud_network_get_power_mode();
+    bool begin_window = wake || now >= next_wake || manual || atomic_load(&keep_awake);
+    if (begin_window) {
+        wake_start = now;
+        next_wake = now + 900000000LL;
+    }
+    bool fetched = online_since && now - online_since >= 3000000 && atomic_load(&clock_ready) &&
+                   atomic_load(&weather_generation) == atomic_load(&link_generation) &&
+                   atomic_load(&market_generation) == atomic_load(&link_generation);
+    /* 提前结束的窗口保持休眠，直到下一次定时或显式唤醒。 */
+    bool window = (!atomic_load(&sleeping) || begin_window) && now - wake_start < 25000000 && (!fetched || now - wake_start < 3000000);
+    bool run = manual || mode == DESK_HUD_WIFI_POWER_ALWAYS ||
+               (mode == DESK_HUD_WIFI_POWER_ONDEMAND && (atomic_load(&keep_awake) || window));
+    if (!run) {
+        if (!atomic_load(&sleeping)) {
+            esp_err_t err = esp_wifi_stop();
+            if (err != ESP_OK && err != ESP_ERR_WIFI_NOT_STARTED) return false;
+            atomic_store(&sleeping, true);
+            atomic_store(&connected, false);
+            atomic_fetch_add(&link_generation, 1);
+            online_since = 0;
+        }
+        return false;
+    }
+    if (atomic_load(&sleeping)) {
+        if (esp_wifi_start() != ESP_OK) {
+            return false;
+        }
+        atomic_store(&sleeping, false);
+        atomic_store(&reconnect, true);
+    }
+    return true;
+}
+
 /* 在后台执行扫描与连接请求。 */
 /* 串行处理扫描、试连和凭据保存，向界面发布阶段变化。 */
 static void wifi_task(void *arg)
@@ -403,6 +552,7 @@ static void wifi_task(void *arg)
     bool scan_running = false;
     bool manual_attempt = false;
     bool connect_started = false;
+    int64_t manual_deadline = 0;
     int64_t scan_deadline = 0;
     int64_t next_connect = 0;
     desk_hud_wifi_state_t state = {0};
@@ -411,6 +561,15 @@ static void wifi_task(void *arg)
     for (;;) {
         bool has_request = xQueueReceive(wifi_requests, &request, pdMS_TO_TICKS(50)) == pdTRUE;
         int64_t now = esp_timer_get_time();
+        if (manual_attempt && now >= manual_deadline) {
+            manual_attempt = false;
+            publish_wifi(&state, DESK_HUD_WIFI_CONNECT_FAILED);
+        }
+        bool manual = has_request || manual_attempt || state.status == DESK_HUD_WIFI_SCANNING;
+        if (!update_radio(now, manual)) {
+            if (has_request) publish_wifi(&state, request.scan ? DESK_HUD_WIFI_SCAN_FAILED : DESK_HUD_WIFI_CONNECT_FAILED);
+            continue;
+        }
         if (has_request && request.scan && state.status != DESK_HUD_WIFI_SCANNING) {
             state.count = 0;
             scan_deadline = now + WIFI_SCAN_TIMEOUT_US;
@@ -433,6 +592,7 @@ static void wifi_task(void *arg)
             }
             configured = true;
             manual_attempt = true;
+            manual_deadline = now + 25000000;
             connect_started = false;
             next_connect = now;
             atomic_store(&reconnect, true);
@@ -462,14 +622,18 @@ static void wifi_task(void *arg)
             manual_attempt = false;
             connect_started = false;
         } else if (configured && now >= next_connect && atomic_exchange(&reconnect, false)) {
-            if (manual_attempt && connect_started) publish_wifi(&state, DESK_HUD_WIFI_CONNECT_FAILED);
+            if (manual_attempt && connect_started) {
+                publish_wifi(&state, DESK_HUD_WIFI_CONNECT_FAILED);
+                manual_attempt = false;
+            }
             next_connect = now + WIFI_RETRY_US;
             esp_err_t err = esp_wifi_connect();
             connect_started = err == ESP_OK;
             if (err != ESP_OK) {
                 atomic_store(&reconnect, true);
                 if (manual_attempt) publish_wifi(&state, DESK_HUD_WIFI_CONNECT_FAILED);
-                ESP_LOGW(TAG, "Wi-Fi connect: %s", esp_err_to_name(err));
+                manual_attempt = false;
+                if (err != ESP_ERR_WIFI_CONN && err != ESP_ERR_WIFI_NOT_STARTED) ESP_LOGW(TAG, "Wi-Fi connect: %s", esp_err_to_name(err));
             }
         }
     }
@@ -479,7 +643,7 @@ static void wifi_task(void *arg)
 static bool fetch_weather(desk_hud_weather_t *out)
 {
     static char body[1536];
-    return fetch_body(CONFIG_DESK_HUD_WEATHER_URL, 5000, body, sizeof(body)) &&
+    return fetch_http(CONFIG_DESK_HUD_WEATHER_URL, 5000, NULL, NULL, body, sizeof(body)) &&
            desk_hud_bridge_parse_open_meteo(body, CONFIG_DESK_HUD_WEATHER_CITY,
                                             CONFIG_DESK_HUD_WEATHER_CITY_ZH, out);
 }
@@ -509,7 +673,8 @@ static void network_task(void *arg)
     unsigned last_generation = 0;
     desk_hud_weather_t weather = {0};
     int64_t next_weather = 0;
-    bool bridge_seen_on_link = false;
+    int64_t next_market = 0;
+    static market_result_t market;
     bool slow_poll = false;
     unsigned stalled_polls = 0;
     static bridge_result_t result;
@@ -518,9 +683,16 @@ static void network_task(void *arg)
         int64_t now = esp_timer_get_time();
         unsigned generation = atomic_load(&link_generation);
         if (generation != last_generation) {
+            /* 新链路重新启动 SNTP，避免按需窗口一直等待上一次的同步周期。 */
+            if (sntp_started) {
+                esp_netif_sntp_deinit();
+                sntp_started = false;
+            }
+            next_sntp = 0;
             last_generation = generation;
             next_weather = 0;
-            bridge_seen_on_link = false;
+            next_market = 0;
+            atomic_store(&bridge_seen_on_link, false);
             slow_poll = false;
             stalled_polls = 0;
             last_poll = -30000000;
@@ -540,11 +712,27 @@ static void network_task(void *arg)
             if (now >= next_weather) {
                 desk_hud_weather_t sample;
                 bool ok = fetch_weather(&sample);
+                atomic_store(&weather_generation, generation);
                 if (ok) weather = sample;
                 else weather.stale = true;
                 if (weather.valid) xQueueOverwrite(weather_queue, &weather);
                 now = esp_timer_get_time();
                 next_weather = now + (ok ? 600000000 : 30000000);
+            }
+
+            if (now >= next_market) {
+                static char body[4096];
+                static market_result_t sample;
+                bool ok = fetch_http("https://hq.sinajs.cn/list=hf_NQ,hf_ES,hf_BTC,hf_GC,hf_HSI,nf_IF0,nf_IM0",
+                                     5000, SINA_REFERER, BROWSER_AGENT, body, sizeof(body)) &&
+                          desk_hud_bridge_parse_sina_quotes(body, sample.rows, &sample.count,
+                                                           market.rows, market.count);
+                if (ok) market = sample;
+                else for (int i = 0; i < market.count; ++i) market.rows[i].stale = true;
+                if (market.count) xQueueOverwrite(market_queue, &market);
+                atomic_store(&market_generation, generation);
+                now = esp_timer_get_time();
+                next_market = now + (ok && atomic_load(&poll_ms) <= 3000 ? 5000000 : 15000000);
             }
 
             unsigned interval = slow_poll ? 30000 : atomic_load(&poll_ms);
@@ -602,6 +790,13 @@ static QueueHandle_t create_result_queue(UBaseType_t item_size)
 esp_err_t desk_hud_network_start(void)
 {
     wifi_credentials_t credentials;
+    nvs_handle_t handle;
+    if (nvs_open(WIFI_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+        uint8_t saved;
+        if (nvs_get_u8(handle, "power_mode", &saved) == ESP_OK && saved <= DESK_HUD_WIFI_POWER_BLE_ONLY)
+            atomic_store(&power_mode, saved);
+        nvs_close(handle);
+    }
     credentials_load(&credentials);
     bool configured = credentials_valid(&credentials);
     ESP_RETURN_ON_ERROR(esp_netif_init(), TAG, "Network stack init");
@@ -623,6 +818,7 @@ esp_err_t desk_hud_network_start(void)
     /* 采用 WIFI_PS_MIN_MODEM，允许 STA 在 DTIM 周期内休眠射频，兼顾省电与 BLE 共存下的 TCP 握手可靠性。 */
     ESP_RETURN_ON_ERROR(esp_wifi_set_ps(WIFI_PS_MIN_MODEM), TAG, "modem power save");
 
+    market_queue = create_result_queue(sizeof(market_result_t));
     weather_queue = create_result_queue(sizeof(desk_hud_weather_t));
     bridge_queue = create_result_queue(sizeof(bridge_result_t));
     kline_requests = xQueueCreate(1, sizeof(kline_request_t));
@@ -634,13 +830,13 @@ esp_err_t desk_hud_network_start(void)
     TaskHandle_t kline_worker = NULL;
     TaskHandle_t lyrics_worker = NULL;
     TaskHandle_t network_worker = NULL;
-    if (weather_queue && bridge_queue && kline_requests && kline_results && lyrics_requests && lyrics_results &&
+    if (market_queue && weather_queue && bridge_queue && kline_requests && kline_results && lyrics_requests && lyrics_results &&
         wifi_requests && wifi_results &&
-        xTaskCreateWithCaps(kline_task, "hud_kline", 6144, NULL, 3, &kline_worker,
+        xTaskCreateWithCaps(kline_task, "hud_kline", 8192, NULL, 3, &kline_worker,
                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS &&
-        xTaskCreateWithCaps(lyrics_task, "hud_lyrics", 7168, NULL, 3, &lyrics_worker,
+        xTaskCreateWithCaps(lyrics_task, "hud_lyrics", 8192, NULL, 3, &lyrics_worker,
                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS &&
-        xTaskCreate(network_task, "hud_network", 6144, NULL, 3, &network_worker) == pdPASS &&
+        xTaskCreate(network_task, "hud_network", 8192, NULL, 3, &network_worker) == pdPASS &&
         xTaskCreate(wifi_task, "hud_wifi", 4096, configured ? (void *)1 : NULL, 3, NULL) == pdPASS) {
         atomic_store(&network_ready, true);
         return ESP_OK;
@@ -650,7 +846,7 @@ esp_err_t desk_hud_network_start(void)
     if (lyrics_worker) vTaskDeleteWithCaps(lyrics_worker);
     if (network_worker) vTaskDelete(network_worker);
 
-    QueueHandle_t *result_queues[] = {&weather_queue, &bridge_queue, &kline_results, &lyrics_results};
+    QueueHandle_t *result_queues[] = {&market_queue, &weather_queue, &bridge_queue, &kline_results, &lyrics_results};
     for (size_t i = 0; i < sizeof(result_queues) / sizeof(result_queues[0]); ++i) {
         if (*result_queues[i]) vQueueDeleteWithCaps(*result_queues[i]);
         *result_queues[i] = NULL;
@@ -781,5 +977,14 @@ bool desk_hud_network_read_lyrics(desk_hud_lyrics_t *out)
     if (!lyrics_results || xQueueReceive(lyrics_results, &result, 0) != pdTRUE ||
         result.generation != atomic_load(&lyrics_generation)) return false;
     *out = result.data;
+    return true;
+}
+
+bool desk_hud_network_read_market(desk_hud_quote_t *rows, uint8_t *count)
+{
+    static market_result_t result;
+    if (!rows || !count || !market_queue || xQueueReceive(market_queue, &result, 0) != pdTRUE) return false;
+    memcpy(rows, result.rows, result.count * sizeof(*rows));
+    *count = result.count;
     return true;
 }

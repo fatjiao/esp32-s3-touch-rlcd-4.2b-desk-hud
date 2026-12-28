@@ -28,6 +28,9 @@ void desk_hud_ui_set_kline(const desk_hud_kline_t *kline);
 /* 将请求失败反馈给对应的图表弹窗。 */
 void desk_hud_ui_set_kline_error(const char *symbol, const char *interval);
 /* 注册扫描和连接回调供配网弹窗使用。 */
+/* 注册无线电源模式切换回调。 */
+typedef void (*desk_hud_wifi_power_cb_t)(desk_hud_wifi_power_mode_t mode);
+void desk_hud_ui_set_wifi_power_cb(desk_hud_wifi_power_cb_t cb);
 void desk_hud_ui_set_wifi_callbacks(desk_hud_wifi_scan_cb_t scan, desk_hud_wifi_connect_cb_t connect);
 /* 在显示锁内更新配网弹窗状态。 */
 void desk_hud_ui_set_wifi(const desk_hud_wifi_state_t *state);

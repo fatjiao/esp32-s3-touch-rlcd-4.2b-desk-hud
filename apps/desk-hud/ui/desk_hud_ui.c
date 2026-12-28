@@ -187,7 +187,8 @@ static struct {
     lv_obj_t *io_battery_val, *io_battery_state;
     lv_obj_t *io_buttons[DESK_HUD_EXT_IO_COUNT][4], *io_readings[DESK_HUD_EXT_IO_COUNT];
     lv_obj_t *wifi_overlay, *wifi_list, *wifi_status, *wifi_entry, *wifi_ssid, *password, *keyboard;
-    lv_obj_t *wifi_scan, *wifi_connect;
+    desk_hud_wifi_power_cb_t power_cb;
+    lv_obj_t *mode_label, *wifi_scan, *wifi_connect;
     lv_obj_t *wifi_rows[DESK_HUD_WIFI_MAX_APS], *wifi_names[DESK_HUD_WIFI_MAX_APS];
     lv_obj_t *wifi_signal[DESK_HUD_WIFI_MAX_APS];
     /* 曲目信息与三行歌词独立持有控件，播放位置变化时可原位更新。 */
@@ -590,7 +591,7 @@ static void render_music(void)
 {
     const desk_hud_music_state_t *music = &ui.music_data;
     bool connected = music->connected;
-    hide(ui.bt_alert, ui.music_data.connected);
+    hide(ui.bt_alert, ui.data.device.ble_connected || ui.music_data.connected);
     bool playing = connected && music->playing;
     int64_t elapsed = connected && music->elapsed_ms > 0 ? music->elapsed_ms : 0;
     int64_t duration = connected && music->duration_ms > 0 ? music->duration_ms : 0;
@@ -975,6 +976,8 @@ static bool wifi_busy(void)
 
 static const char *wifi_status_text(void)
 {
+    if (ui.data.device.wifi_sleeping && !wifi_busy())
+        return ui.data.device.wifi_power_mode == DESK_HUD_WIFI_POWER_BLE_ONLY ? "仅蓝牙省电" : "按需休眠中";
     switch (ui.wifi_data.status) {
         case DESK_HUD_WIFI_SCANNING: return "正在扫描";
         case DESK_HUD_WIFI_SCAN_READY:
@@ -1148,12 +1151,32 @@ static void wifi_key_pressed(lv_event_t *event)
 }
 
 /* 创建配网页面控件。 */
+static const char *mode_text(void)
+{
+    static const char *const labels[] = {"模式:常驻", "模式:按需", "模式:仅蓝牙"};
+    return labels[ui.data.device.wifi_power_mode];
+}
+
+static void cycle_mode(lv_event_t *event)
+{
+    (void)event;
+    ui.data.device.wifi_power_mode = (ui.data.device.wifi_power_mode + 1) % 3;
+    set_text(ui.mode_label, mode_text());
+    if (ui.power_cb) ui.power_cb(ui.data.device.wifi_power_mode);
+}
+
+void desk_hud_ui_set_wifi_power_cb(desk_hud_wifi_power_cb_t cb)
+{
+    ui.power_cb = cb;
+}
+
 static void build_wifi(void)
 {
     ui.wifi_overlay = box(ui.root, 0, 0, 400, 300, 0);
     lv_obj_add_flag(ui.wifi_overlay, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_text_font(ui.wifi_overlay, DESK_HUD_FONT_CN, 0);
-    label(ui.wifi_overlay, 10, 15, 148, "无线网络");
+    lv_obj_t *mode = action(ui.wifi_overlay, 10, 6, 148, 34, mode_text(), cycle_mode, 0);
+    ui.mode_label = lv_obj_get_child(mode, 0);
     ui.wifi_scan = action(ui.wifi_overlay, 166, 6, 72, 34, "扫描", scan_wifi, 0);
     ui.wifi_connect = action(ui.wifi_overlay, 242, 6, 72, 34, "连接", connect_wifi, 0);
     action(ui.wifi_overlay, 318, 6, 72, 34, "关闭", close_wifi, 0);
@@ -1857,9 +1880,13 @@ void desk_hud_ui_init(lv_obj_t *parent)
 void desk_hud_ui_update(const desk_hud_snapshot_t *data)
 {
     if (!ui.root || !data) return;
+    bool sleep_changed = ui.data.device.wifi_sleeping != data->device.wifi_sleeping ||
+                         ui.data.device.wifi_power_mode != data->device.wifi_power_mode;
     if (data != &ui.data) ui.data = *data;
-    hide(ui.wifi_alert, data->device.wifi_valid && data->device.wifi_connected);
-    hide(ui.bt_alert, ui.music_data.connected);
+    set_text(ui.mode_label, mode_text());
+    if (sleep_changed) set_text(ui.wifi_status, wifi_status_text());
+    hide(ui.wifi_alert, (data->device.wifi_valid && data->device.wifi_connected) || data->device.wifi_sleeping);
+    hide(ui.bt_alert, ui.data.device.ble_connected || ui.music_data.connected);
     unsigned battery_pct = data->device.battery_pct <= 100 ? data->device.battery_pct : 100;
     if (data->device.battery_valid) {
         lv_label_set_text_fmt(ui.battery, "%u%%", battery_pct);

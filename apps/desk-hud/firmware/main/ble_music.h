@@ -2,7 +2,7 @@
 #ifndef DESK_HUD_BLE_MUSIC_H
 #define DESK_HUD_BLE_MUSIC_H
 
-#include "desk_hud_model.h"
+#include "bridge.h"
 #include "esp_err.h"
 
 /* The application initializes default NVS before starting the BLE host. */
@@ -15,5 +15,10 @@ void ble_music_get_state(desk_hud_music_state_t *out);
 void ble_music_command(desk_hud_music_command_t command);
 /* 将电池百分比及有效性同步到蓝牙服务。 */
 void ble_music_set_battery(uint8_t percent, bool valid);
+
+/* 读取最近一帧电脑快照及其接收时间。 */
+bool ble_music_read_pc_data(desk_hud_ble_pc_data_t *out, int64_t *last_rx_us);
+bool ble_music_pc_connected(void);
+bool ble_music_any_connected(void);
 
 #endif

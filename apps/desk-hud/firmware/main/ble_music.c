@@ -2,6 +2,7 @@
 #include "ble_music.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -83,7 +84,94 @@ static const uint8_t report_map[] = {
 };
 
 /* All link and client state is owned by the NimBLE host task. */
-static uint16_t connection = BLE_HS_CONN_HANDLE_NONE;
+static uint16_t music_conn = BLE_HS_CONN_HANDLE_NONE;
+#define MAX_PEERS 2
+typedef struct {
+    uint16_t handle;
+    bool active, encrypted, is_pc_data, security_requested, subscribed;
+} peer_t;
+
+static peer_t peers[MAX_PEERS];
+static atomic_uint peer_count;
+static atomic_uint pc_conn = BLE_HS_CONN_HANDLE_NONE;
+static struct ble_npl_callout security_timer;
+static QueueHandle_t pc_data_queue;
+static struct {
+    int64_t last_rx_us;
+    desk_hud_ble_pc_data_t data;
+} pc_sample;
+static struct {
+    char bytes[2048];
+    size_t length;
+    unsigned next;
+    uint8_t seq;
+    bool active;
+} rx;
+
+#define HUD_UUID(id) BLE_UUID128_INIT(0x75, 0x68, 0x6b, 0x73, 0x65, 0x64, 0x4f, 0x9c, \
+                                      0xb0, 0x42, 0x05, 0x73, id, 0x00, 0xa1, 0xe7)
+static const ble_uuid128_t data_service_uuid = HUD_UUID(1);
+static const ble_uuid128_t data_rx_uuid = HUD_UUID(2);
+static void reset_link(void);
+static void advertise(void);
+
+static peer_t *find_peer(uint16_t handle)
+{
+    for (unsigned i = 0; i < MAX_PEERS; ++i)
+        if (peers[i].active && peers[i].handle == handle) return &peers[i];
+    return NULL;
+}
+
+bool ble_music_any_connected(void) { return atomic_load(&peer_count) != 0; }
+bool ble_music_pc_connected(void) { return atomic_load(&pc_conn) != BLE_HS_CONN_HANDLE_NONE; }
+
+bool ble_music_read_pc_data(desk_hud_ble_pc_data_t *out, int64_t *last_rx_us)
+{
+    static typeof(pc_sample) sample;
+    if (!out || !last_rx_us || !pc_data_queue || !xQueueReceive(pc_data_queue, &sample, 0)) return false;
+    *out = sample.data;
+    *last_rx_us = sample.last_rx_us;
+    return true;
+}
+
+/* 主机任务串行处理分片，结束帧与接收时间一起入队。 */
+static int data_write(uint16_t handle, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg)
+{
+    peer_t *peer = find_peer(handle);
+    if (!peer || (ble_music_pc_connected() && pc_conn != handle)) return BLE_ATT_ERR_UNLIKELY;
+    peer->is_pc_data = true;
+    pc_conn = handle;
+    if (music_conn == handle) {
+        reset_link();
+        advertise();
+        ble_npl_callout_reset(&security_timer, ble_npl_time_ms_to_ticks32(1500));
+    }
+    uint8_t h[4];
+    int n = OS_MBUF_PKTLEN(ctx->om) - (int)sizeof(h);
+    if (n <= 0 || os_mbuf_copydata(ctx->om, 0, sizeof(h), h)) goto invalid;
+    if (h[1] & 1) {
+        rx.active = true;
+        rx.seq = h[2];
+        rx.next = rx.length = 0;
+    }
+    if (!rx.active || h[0] != 1 || h[1] > 3 || rx.seq != h[2] || rx.next != h[3] ||
+        rx.length + n >= sizeof(rx.bytes) || os_mbuf_copydata(ctx->om, 4, n, rx.bytes + rx.length) ||
+        memchr(rx.bytes + rx.length, 0, n)) goto invalid;
+    rx.length += n;
+    ++rx.next;
+    if (h[1] & 2) {
+        rx.active = false;
+        rx.bytes[rx.length] = 0;
+        if (!desk_hud_bridge_parse_pc_ble(rx.bytes, &pc_sample.data)) goto invalid;
+        pc_sample.last_rx_us = esp_timer_get_time();
+        xQueueOverwrite(pc_data_queue, &pc_sample);
+    }
+    return 0;
+invalid:
+    rx.active = false;
+    return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+}
+
 static uint8_t own_addr_type;
 static uint16_t report_handle;
 static bool encrypted;
@@ -248,7 +336,7 @@ static int hid_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gat
         if (OS_MBUF_PKTLEN(ctx->om) != 1 || os_mbuf_copydata(ctx->om, 0, 1, &request) != 0 || request > 1) {
             return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
         }
-        hid_suspended = request == 0;
+        if (conn_handle == music_conn) hid_suspended = request == 0;
         return 0;
     }
     case 0x2a19: { /* Battery Level */
@@ -265,6 +353,14 @@ static int hid_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gat
 }
 
 static const struct ble_gatt_svc_def services[] = {
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY, .uuid = &data_service_uuid.u,
+        .characteristics = (const struct ble_gatt_chr_def[]){
+            {.uuid = &data_rx_uuid.u, .access_cb = data_write,
+             .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP},
+            {0},
+        },
+    },
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = BLE_UUID16_DECLARE(HID_SERVICE_UUID),
@@ -314,7 +410,7 @@ static void discover_peer(bool service_changed);
 static int ams_long_read_cb(uint16_t conn, const struct ble_gatt_error *error,
                             struct ble_gatt_attr *attr, void *arg)
 {
-    if (conn != connection || !encrypted) {
+    if (conn != music_conn || !encrypted) {
         return BLE_HS_EDONE;
     }
     if (error->status == 0) {
@@ -341,7 +437,7 @@ static int ams_long_read_cb(uint16_t conn, const struct ble_gatt_error *error,
 static int ams_select_field_cb(uint16_t conn, const struct ble_gatt_error *error,
                                struct ble_gatt_attr *attr, void *arg)
 {
-    if (conn == connection && encrypted &&
+    if (conn == music_conn && encrypted &&
         (error->status != 0 || ble_gattc_read_long(conn, ams.attribute, 0, ams_long_read_cb, NULL) != 0)) {
         ams.busy = false;
         ams_continue();
@@ -359,7 +455,7 @@ static void ams_continue(void)
         ams.refresh = false;
         ams.update = ams.attribute = ams.remote = 0;
         ams.pending_fields = 0;
-        clear_music(true);
+        clear_music(hid_subscribed);
         discover_peer(false);
         return;
     }
@@ -370,7 +466,7 @@ static void ams_continue(void)
             ams.reading = i;
             ams.read_len = 0;
             ams.read_current = true;
-            if (ble_gattc_write_flat(connection, ams.attribute, ams_fields[i], sizeof(ams_fields[i]),
+            if (ble_gattc_write_flat(music_conn, ams.attribute, ams_fields[i], sizeof(ams_fields[i]),
                                      ams_select_field_cb, NULL) == 0) {
                 ams.busy = true;
                 return;
@@ -417,7 +513,7 @@ static void receive_ams_update(const struct os_mbuf *om)
 static int ams_track_requested_cb(uint16_t conn, const struct ble_gatt_error *error,
                                   struct ble_gatt_attr *attr, void *arg)
 {
-    if (conn == connection && encrypted) {
+    if (conn == music_conn && encrypted) {
         if (error->status != 0) {
             ESP_LOGW(TAG, "AMS track subscription failed (%d)", error->status);
         }
@@ -430,7 +526,7 @@ static int ams_track_requested_cb(uint16_t conn, const struct ble_gatt_error *er
 static int ams_player_requested_cb(uint16_t conn, const struct ble_gatt_error *error,
                                    struct ble_gatt_attr *attr, void *arg)
 {
-    if (conn != connection || !encrypted) {
+    if (conn != music_conn || !encrypted) {
         return 0;
     }
     if (error->status != 0) {
@@ -460,13 +556,16 @@ static void discovery_done(void)
 /* 在通知订阅完成后继续配置媒体属性。 */
 static int subscribe_cb(uint16_t conn, const struct ble_gatt_error *error, struct ble_gatt_attr *attr, void *arg)
 {
-    if (conn != connection || !encrypted) {
+    if (conn != music_conn || !encrypted) {
         return 0;
     }
     if (error->status == 0) {
         if (discovery.watch_service_changed) {
             ams.service_changed = discovery.notify_handle;
         } else {
+            portENTER_CRITICAL(&state_lock);
+            music_state.connected = true;
+            portEXIT_CRITICAL(&state_lock);
             ams.update = discovery.notify_handle;
             if (ble_gattc_write_flat(conn, ams.update, ams_fields[AMS_PLAYBACK], sizeof(ams_fields[AMS_PLAYBACK]),
                                      ams_player_requested_cb, NULL) == 0) {
@@ -482,7 +581,7 @@ static int subscribe_cb(uint16_t conn, const struct ble_gatt_error *error, struc
 static int descriptor_cb(uint16_t conn, const struct ble_gatt_error *error,
                          uint16_t value_handle, const struct ble_gatt_dsc *desc, void *arg)
 {
-    if (conn != connection || !encrypted) {
+    if (conn != music_conn || !encrypted) {
         return BLE_HS_EDONE;
     }
     if (error->status == 0) {
@@ -505,7 +604,7 @@ static int descriptor_cb(uint16_t conn, const struct ble_gatt_error *error,
 static int characteristic_cb(uint16_t conn, const struct ble_gatt_error *error,
                              const struct ble_gatt_chr *chr, void *arg)
 {
-    if (conn != connection || !encrypted) {
+    if (conn != music_conn || !encrypted) {
         return BLE_HS_EDONE;
     }
     if (error->status == 0) {
@@ -539,7 +638,7 @@ static int characteristic_cb(uint16_t conn, const struct ble_gatt_error *error,
 static int service_cb(uint16_t conn, const struct ble_gatt_error *error,
                       const struct ble_gatt_svc *service, void *arg)
 {
-    if (conn != connection || !encrypted) {
+    if (conn != music_conn || !encrypted) {
         return BLE_HS_EDONE;
     }
     if (error->status == 0) {
@@ -568,14 +667,14 @@ static void discover_peer(bool service_changed)
     discovery.cccd = 0;
     const ble_uuid_t *uuid = service_changed ? BLE_UUID16_DECLARE(GATT_SERVICE_UUID) : &ams_service_uuid.u;
     ams.busy = true;
-    if (ble_gattc_disc_svc_by_uuid(connection, uuid, service_cb, NULL) != 0) {
+    if (ble_gattc_disc_svc_by_uuid(music_conn, uuid, service_cb, NULL) != 0) {
         discovery_done();
     }
 }
 
 static int mtu_cb(uint16_t conn, const struct ble_gatt_error *error, uint16_t mtu, void *arg)
 {
-    if (conn == connection && encrypted) {
+    if (conn == music_conn && encrypted) {
         discover_peer(true);
     }
     return 0;
@@ -584,7 +683,7 @@ static int mtu_cb(uint16_t conn, const struct ble_gatt_error *error, uint16_t mt
 static int send_hid(uint8_t report)
 {
     struct os_mbuf *om = ble_hs_mbuf_from_flat(&report, sizeof(report));
-    return om ? ble_gatts_notify_custom(connection, report_handle, om) : BLE_HS_ENOMEM;
+    return om ? ble_gatts_notify_custom(music_conn, report_handle, om) : BLE_HS_ENOMEM;
 }
 
 /* 将待发送的媒体按键命令交给蓝牙链路。 */
@@ -603,9 +702,9 @@ static void dispatch_commands(struct ble_npl_event *event)
         } else if (ams.remote != 0) {
             uint8_t key = ams_commands[command];
             if ((ams.remote_properties & BLE_GATT_CHR_PROP_WRITE) != 0) {
-                ble_gattc_write_flat(connection, ams.remote, &key, sizeof(key), NULL, NULL);
+                ble_gattc_write_flat(music_conn, ams.remote, &key, sizeof(key), NULL, NULL);
             } else if ((ams.remote_properties & BLE_GATT_CHR_PROP_WRITE_NO_RSP) != 0) {
-                ble_gattc_write_no_rsp_flat(connection, ams.remote, &key, sizeof(key));
+                ble_gattc_write_no_rsp_flat(music_conn, ams.remote, &key, sizeof(key));
             }
         }
     }
@@ -625,6 +724,8 @@ static int gap_event(struct ble_gap_event *event, void *arg);
 /* 在。 */
 static void advertise(void)
 {
+    if (peer_count >= MAX_PEERS) return;
+    if (ble_gap_adv_active()) ble_gap_adv_stop();
     const ble_uuid16_t hid = BLE_UUID16_INIT(HID_SERVICE_UUID);
     /* 传统主广播上限 31 字节：标志 3、完整设备名 fatjiao DeskHUD 16、HID UUID 4、外观 4，共 27 字节（含字段头）。 */
     struct ble_hs_adv_fields fields = {
@@ -643,6 +744,13 @@ static void advertise(void)
         .sol_uuids128 = &ams_service_uuid,
         .sol_num_uuids128 = 1,
     };
+    if (music_conn != BLE_HS_CONN_HANDLE_NONE) {
+        fields.num_uuids16 = fields.uuids16_is_complete = fields.appearance_is_present = 0;
+        fields.uuids16 = NULL;
+        scan_response = (struct ble_hs_adv_fields){
+            .uuids128 = &data_service_uuid, .num_uuids128 = 1, .uuids128_is_complete = 1,
+        };
+    }
     struct ble_gap_adv_params params = {
         .conn_mode = BLE_GAP_CONN_MODE_UND,
         .disc_mode = BLE_GAP_DISC_MODE_GEN,
@@ -662,60 +770,109 @@ static void advertise(void)
 /* 清理随当前蓝牙连接失效的状态。 */
 static void reset_link(void)
 {
-    connection = BLE_HS_CONN_HANDLE_NONE;
+    music_conn = BLE_HS_CONN_HANDLE_NONE;
     encrypted = hid_subscribed = hid_suspended = false;
     memset(&ams, 0, sizeof(ams));
     xQueueReset(command_queue);
     clear_music(false);
 }
 
+static void select_music(peer_t *peer)
+{
+    if (peer->is_pc_data || !peer->encrypted || music_conn != BLE_HS_CONN_HANDLE_NONE) return;
+    music_conn = peer->handle;
+    encrypted = true;
+    hid_subscribed = peer->subscribed;
+    clear_music(hid_subscribed);
+    if (ble_gattc_exchange_mtu(music_conn, mtu_cb, NULL) != 0) discover_peer(true);
+    advertise();
+}
+
+/* 给电脑预留首次写入时间，再向其余对端发起配对。 */
+static void delayed_security(struct ble_npl_event *event)
+{
+    for (unsigned i = 0; i < MAX_PEERS && music_conn == BLE_HS_CONN_HANDLE_NONE; ++i) {
+        peer_t *peer = &peers[i];
+        if (!peer->active || peer->is_pc_data) continue;
+        if (peer->encrypted) select_music(peer);
+        else if (!peer->security_requested) {
+            int rc = ble_gap_security_initiate(peer->handle);
+            peer->security_requested = rc == 0 || rc == BLE_HS_EALREADY;
+        }
+    }
+}
+
 static int gap_event(struct ble_gap_event *event, void *arg)
 {
     switch (event->type) {
-    case BLE_GAP_EVENT_CONNECT:
-        if (event->connect.status != 0) {
-            advertise();
-        } else {
-            connection = event->connect.conn_handle;
-            int rc = ble_gap_security_initiate(connection);
-            if (rc != 0 && rc != BLE_HS_EALREADY) {
-                ble_gap_terminate(connection, BLE_ERR_REM_USER_CONN_TERM);
+    case BLE_GAP_EVENT_CONNECT: {
+        if (!event->connect.status) {
+            uint16_t handle = event->connect.conn_handle;
+            if (peer_count >= MAX_PEERS) {
+                ble_gap_terminate(handle, BLE_ERR_REM_USER_CONN_TERM);
+                break;
             }
+            for (unsigned i = 0; i < MAX_PEERS; ++i) {
+                if (peers[i].active) continue;
+                peers[i] = (peer_t){.handle = handle, .active = true};
+                ++peer_count;
+                break;
+            }
+            struct ble_gap_upd_params params = {
+                .itvl_min = 36, .itvl_max = 72, .latency = 2, .supervision_timeout = 400,
+            };
+            ble_gap_update_params(handle, &params);
+            ble_npl_callout_reset(&security_timer, ble_npl_time_ms_to_ticks32(1500));
         }
-        break;
-    case BLE_GAP_EVENT_DISCONNECT:
-        reset_link();
         advertise();
         break;
-    case BLE_GAP_EVENT_ADV_COMPLETE:
-        if (connection == BLE_HS_CONN_HANDLE_NONE) {
-            advertise();
+    }
+    case BLE_GAP_EVENT_DISCONNECT: {
+        uint16_t handle = event->disconnect.conn.conn_handle;
+        peer_t *peer = find_peer(handle);
+        if (peer) {
+            peer->active = false;
+            --peer_count;
         }
+        if (handle == pc_conn) {
+            pc_conn = BLE_HS_CONN_HANDLE_NONE;
+            rx.active = false;
+        }
+        if (handle == music_conn) {
+            reset_link();
+            ble_npl_callout_reset(&security_timer, ble_npl_time_ms_to_ticks32(1500));
+        }
+        advertise();
+        break;
+    }
+    case BLE_GAP_EVENT_ADV_COMPLETE:
+        if (!ble_gap_adv_active()) advertise();
         break;
     case BLE_GAP_EVENT_ENC_CHANGE: {
+        uint16_t handle = event->enc_change.conn_handle;
+        peer_t *peer = find_peer(handle);
         struct ble_gap_conn_desc desc;
-        if (event->enc_change.conn_handle != connection) {
-            break;
-        }
-        if (event->enc_change.status != 0 || ble_gap_conn_find(connection, &desc) != 0 ||
-            !desc.sec_state.encrypted) {
-            ble_gap_terminate(connection, BLE_ERR_REM_USER_CONN_TERM);
-        } else if (!encrypted) {
-            encrypted = true;
-            clear_music(true);
-            if (ble_gattc_exchange_mtu(connection, mtu_cb, NULL) != 0) {
-                discover_peer(true);
+        if (!peer) break;
+        peer->encrypted = !event->enc_change.status && !ble_gap_conn_find(handle, &desc) && desc.sec_state.encrypted;
+        if (peer->encrypted) select_music(peer);
+        else if (!peer->is_pc_data) ble_gap_terminate(handle, BLE_ERR_REM_USER_CONN_TERM);
+        break;
+    }
+    case BLE_GAP_EVENT_SUBSCRIBE: {
+        peer_t *peer = find_peer(event->subscribe.conn_handle);
+        if (peer && event->subscribe.attr_handle == report_handle) {
+            peer->subscribed = event->subscribe.cur_notify;
+            if (peer->handle == music_conn) {
+                hid_subscribed = peer->subscribed;
+                portENTER_CRITICAL(&state_lock);
+                music_state.connected = hid_subscribed || ams.update;
+                portEXIT_CRITICAL(&state_lock);
             }
         }
         break;
     }
-    case BLE_GAP_EVENT_SUBSCRIBE:
-        if (event->subscribe.conn_handle == connection && event->subscribe.attr_handle == report_handle) {
-            hid_subscribed = event->subscribe.cur_notify;
-        }
-        break;
     case BLE_GAP_EVENT_NOTIFY_RX:
-        if (encrypted && event->notify_rx.conn_handle == connection) {
+        if (encrypted && event->notify_rx.conn_handle == music_conn) {
             uint16_t handle = event->notify_rx.attr_handle;
             if (ams.service_changed != 0 && handle == ams.service_changed) {
                 ams.refresh = true;
@@ -748,6 +905,10 @@ static void host_reset(int reason)
 {
     ESP_LOGW(TAG, "BLE host reset (%d)", reason);
     reset_link();
+    memset(peers, 0, sizeof(peers));
+    peer_count = 0;
+    pc_conn = BLE_HS_CONN_HANDLE_NONE;
+    rx.active = false;
 }
 
 static void host_task(void *arg)
@@ -796,10 +957,15 @@ esp_err_t ble_music_init(void)
     }
 
     command_queue = xQueueCreate(8, sizeof(desk_hud_music_command_t));
-    if (!command_queue) {
+    pc_data_queue = xQueueCreate(1, sizeof(pc_sample));
+    if (!command_queue || !pc_data_queue) {
+        if (command_queue) vQueueDelete(command_queue);
+        if (pc_data_queue) vQueueDelete(pc_data_queue);
+        command_queue = pc_data_queue = NULL;
         nimble_port_deinit();
         return ESP_ERR_NO_MEM;
     }
+    ble_npl_callout_init(&security_timer, nimble_port_get_dflt_eventq(), delayed_security, NULL);
     ble_store_config_init();
     ble_npl_event_init(&command_event, dispatch_commands, NULL);
     nimble_port_freertos_init(host_task);

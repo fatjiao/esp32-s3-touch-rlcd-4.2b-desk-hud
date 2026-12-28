@@ -6,6 +6,13 @@
 
 /* 初始化无线网络及后台请求任务。 */
 /* 初始化。 */
+/* 设置持久化模式，并向无线任务提交临时唤醒提示。 */
+void desk_hud_network_set_power_mode(desk_hud_wifi_power_mode_t mode);
+desk_hud_wifi_power_mode_t desk_hud_network_get_power_mode(void);
+void desk_hud_network_set_activity_hints(bool usb_connected, bool need_live_net);
+bool desk_hud_network_is_sleeping(void);
+void desk_hud_network_wake_now(void);
+
 esp_err_t desk_hud_network_start(void);
 /* 根据页面与省电状态调整快照请求周期，单位毫秒。 */
 void desk_hud_network_set_poll_interval_ms(uint32_t interval_ms);
@@ -34,3 +41,5 @@ bool desk_hud_network_read_wifi(desk_hud_wifi_state_t *out);
 bool desk_hud_network_request_lyrics(const char *title, const char *artist);
 /* 获取与当前请求匹配的歌词结果。 */
 bool desk_hud_network_read_lyrics(desk_hud_lyrics_t *out);
+
+bool desk_hud_network_read_market(desk_hud_quote_t *rows, uint8_t *count);

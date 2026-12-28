@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from ble_push import BlePusher
 from collectors import ai_status, ai_usage, kline, lyrics, market, pc_stats, quota, weather
 from collectors.remote import RemoteCache
 
@@ -76,8 +77,7 @@ class Bridge:
             return None
 
     # 按自选顺序汇总报价，以手动覆盖项更新本次快照的代理状态。
-    def snapshot(self):
-        now = datetime.now().astimezone()
+    def _status(self, now):
         status = {
             "codex": ai_status.collect_codex(self.state_path, self.process.read()["running"], int(now.timestamp())),
             "antigravity": ai_status.collect_antigravity(),
@@ -85,6 +85,33 @@ class Bridge:
         with self.lock:
             # 只在合并覆盖项时持锁，数据库和行情读取在临界区外执行。
             status.update(self.overrides)
+        return status
+
+    def _usage(self, now):
+        return ai_usage.collect(self.usage_path, now.astimezone(
+            timezone(timedelta(hours=8))).date(), self.usage_live, quota_live=self.quota_live)
+
+    def ble_payload(self):
+        # 单独采集电脑侧字段，避免触发行情和天气刷新。
+        now = datetime.now().astimezone()
+        status = {k: dict(v) for k, v in self._status(now).items()}
+        payload = dict(unix=int(now.timestamp()), ai_status=status,
+                       ai_usage=self._usage(now), pc=self.pc.read())
+        while len(encode_json(payload)) >= 1800:
+            row = max(status.values(), key=lambda r: len(r.get("title", "")))
+            if not row.get("title"):
+                # 极大计数使正文仍超限时，从最早的趋势点开始裁剪。
+                week = payload["ai_usage"].get("week", [])
+                if week:
+                    week.pop(0)
+                    continue
+                raise ValueError("BLE snapshot exceeds size limit")
+            row["title"] = row["title"][:len(row["title"]) // 2]
+        return payload
+
+    def snapshot(self):
+        now = datetime.now().astimezone()
+        status = self._status(now)
         sina = self.sina.read() if self.sina else {"rows": {}, "stale": False}
         quotes = {s: cache.read() for s, cache in self.yahoo.items()}
         # 只要整批请求或该行解析失败，客户端看到的报价就带过期标记。
@@ -98,8 +125,7 @@ class Bridge:
             device=dict(wifi_connected=None, battery_pct=None),
             bridge_online=True,
             ai_status=status,
-            ai_usage=ai_usage.collect(self.usage_path, now.astimezone(
-                timezone(timedelta(hours=8))).date(), self.usage_live, quota_live=self.quota_live),
+            ai_usage=self._usage(now),
             pc=self.pc.read(),
             market=[quotes[s] for s in self.watchlist],
         )
@@ -166,6 +192,8 @@ def make_server(config):
                     self.respond(500, b'{"error":"snapshot too large"}')
                 else:
                     self.respond(200, body)
+            elif path == "/api/v1/pc-snapshot":
+                self.respond(200, encode_json(bridge.ble_payload()))
             elif path == "/api/v1/kline":
                 try:
                     query = parse_qs(url.query, keep_blank_values=True, max_num_fields=12)
@@ -232,7 +260,9 @@ def make_server(config):
             bridge.quota_live["codex"].read()
             bridge.quota_live["antigravity"].read()
 
-    return Server((config["host"], config["port"]), Handler)
+    server = Server((config["host"], config["port"]), Handler)
+    server.bridge = bridge
+    return server
 
 
 def main():
@@ -240,11 +270,15 @@ def main():
     parser.add_argument("--config", type=Path, default=HERE / "config.json")
     parser.add_argument("--host")
     parser.add_argument("--port", type=int)
+    parser.add_argument("--no-ble", action="store_true")
     args = parser.parse_args()
     config = load_config(args.config)
     # 仅用显式传入的监听地址或端口覆盖配置文件。
     config.update({key: getattr(args, key) for key in ("host", "port") if getattr(args, key) is not None})
     with make_server(config) as server:
+        if config.get("ble_enabled", True) and not args.no_ble:
+            BlePusher(config.get("ble_device_name", "fatjiao DeskHUD"),
+                      server.bridge.ble_payload, encode_json).start()
         host, port = server.server_address
         print(f"Desk HUD listening on http://{host}:{port}/", flush=True)
         try:

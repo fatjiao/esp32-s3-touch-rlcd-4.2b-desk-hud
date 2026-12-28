@@ -1,5 +1,7 @@
 {
   "host": "0.0.0.0",
+  "ble_enabled": true,
+  "ble_device_name": "fatjiao DeskHUD",
   "port": 8765,
   "city": "Shenzhen",
   "city_zh": "深圳",

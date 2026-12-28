@@ -1,7 +1,10 @@
 /* 从桥接 JSON 提取显示数据，按模型容量限制字符串与序列长度。 */
 #include "bridge.h"
 
+#include <ctype.h>
 #include <float.h>
+#include <stdio.h>
+#include <time.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -241,6 +244,33 @@ static void read_pc(const cJSON *data, desk_hud_pc_stats_t *out)
 
 /* 从桥接响应提取各页面共用的快照字段。 */
 /* 将桥接。 */
+bool desk_hud_bridge_parse_pc_ble(const char *json, desk_hud_ble_pc_data_t *out)
+{
+    if (!json || !out) return false;
+    cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
+    const cJSON *status = FIELD(root, "ai_status");
+    const cJSON *usage = FIELD(root, "ai_usage");
+    const cJSON *pc = FIELD(root, "pc");
+    *out = (desk_hud_ble_pc_data_t){0};
+    out->unix_time = count(FIELD(root, "unix"));
+    out->has_unix = out->unix_time > 0;
+    out->has_ai = cJSON_IsString(FIELD(FIELD(status, "codex"), "state")) ||
+                  cJSON_IsString(FIELD(FIELD(status, "antigravity"), "state"));
+    out->has_usage = cJSON_IsObject(FIELD(usage, "today")) || cJSON_IsObject(FIELD(usage, "week_total")) ||
+                     cJSON_IsObject(FIELD(usage, "month")) || cJSON_IsObject(FIELD(usage, "quota"));
+    if (out->has_ai) {
+        read_agent(FIELD(status, "codex"), &out->ai_status.codex);
+        read_agent(FIELD(status, "antigravity"), &out->ai_status.antigravity);
+    }
+    if (out->has_usage) read_usage(usage, &out->ai_usage);
+    if (cJSON_IsObject(pc)) {
+        read_pc(pc, &out->pc);
+        out->has_pc = out->pc.cpu_valid || out->pc.mem_valid || out->pc.disk_valid || out->pc.uptime_valid;
+    }
+    cJSON_Delete(root);
+    return out->has_ai || out->has_usage || out->has_pc;
+}
+
 bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out)
 {
     cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
@@ -368,4 +398,303 @@ bool desk_hud_bridge_parse_lyrics(const char *json, desk_hud_lyrics_t *out)
     }
     cJSON_Delete(root);
     return valid;
+}
+
+static bool numeric_field(const char *start, const char *end, float *out)
+{
+    if (!start || start == end) return false;
+    char *tail;
+    float value = strtof(start, &tail);
+    if (tail == start || !isfinite(value)) return false;
+    while (tail < end && isspace((unsigned char)*tail)) ++tail;
+    if (tail != end) return false;
+    *out = value;
+    return true;
+}
+
+static bool read_json_float(const cJSON *v, float *out)
+{
+    const char *s = cJSON_GetStringValue(v);
+    return s ? numeric_field(s, s + strlen(s), out) : read_float(v, out);
+}
+
+bool desk_hud_bridge_parse_sina_quotes(const char *text, desk_hud_quote_t *rows, uint8_t *count,
+                                       const desk_hud_quote_t *prev, uint8_t prev_count)
+{
+    static const char *const keys[] = {"hf_NQ","hf_ES","hf_BTC","hf_GC","hf_HSI","nf_IF0","nf_IM0"};
+    static const char *const symbols[] = {"NQ","ES","BTC","GC","HSI","IF","IM"};
+    bool fresh = false;
+    *count = 0;
+    for (size_t i = 0; i < sizeof(keys)/sizeof(keys[0]) && *count < DESK_HUD_MARKET_MAX; ++i) {
+        char prefix[32];
+        snprintf(prefix, sizeof(prefix), "var hq_str_%s=\"", keys[i]);
+        const char *p = strstr(text, prefix);
+        float values[27] = {0};
+        if (p) {
+            p += strlen(prefix);
+            const char *end = p + strcspn(p, "\"\r\n");
+            if (end[0] == '"' && end[1] == ';') {
+                for (int j = 0; j < 27 && p < end; ++j) {
+                    const char *comma = memchr(p, ',', end - p);
+                    numeric_field(p, comma ? comma : end, &values[j]);
+                    if (!comma) break;
+                    p = comma + 1;
+                }
+            }
+        }
+        const desk_hud_quote_t *old = NULL;
+        for (int j = 0; j < prev_count; ++j)
+            if (prev[j].valid && !strcmp(prev[j].symbol, symbols[i])) old = &prev[j];
+        bool inner = keys[i][0] == 'n';
+        float settle = inner ? values[14] : values[7];
+        if (inner && settle <= 0) settle = values[13];
+        desk_hud_quote_t q = {0};
+        q.bid = values[inner ? 16 : 2];
+        q.ask = values[inner ? 26 : 3];
+        q.has_book = q.bid > 0 && q.ask > 0;
+        q.price = !inner && q.has_book ? q.bid * .5f + q.ask * .5f : values[inner ? 3 : 0];
+        if (q.price <= 0 || settle <= 0) {
+            if (old) {
+                rows[*count] = *old;
+                rows[(*count)++].stale = true;
+            }
+            continue;
+        }
+        q.valid = true;
+        strcpy(q.symbol, symbols[i]);
+        strcpy(q.source, "sina");
+        q.change_pct = 100 * (q.price / settle - 1);
+        if (old && old->point_count) {
+            size_t limit = DESK_HUD_POINTS_MAX < 16 ? DESK_HUD_POINTS_MAX : 16;
+            bool append = fabsf(q.price - old->price) > 1e-4f;
+            q.point_count = old->point_count < limit - append ? old->point_count : limit - append;
+            memcpy(q.points, old->points + old->point_count - q.point_count, q.point_count * sizeof(float));
+            if (append) q.points[q.point_count++] = q.price;
+        } else {
+            q.points[0] = settle;
+            q.points[1] = values[inner ? 2 : 5];
+            q.points[2] = values[inner ? 1 : 4];
+            q.points[3] = q.price;
+            q.point_count = 4;
+        }
+        rows[(*count)++] = q;
+        fresh = true;
+    }
+    return fresh;
+}
+
+static void begin_chart(desk_hud_kline_t *out, const char *symbol, const char *interval)
+{
+    out->count = 0;
+    out->stale = false;
+    copy_text(out->symbol, sizeof(out->symbol), symbol);
+    copy_text(out->interval, sizeof(out->interval), interval);
+}
+
+static void append_bar(desk_hud_kline_t *out, const desk_hud_kline_candle_t *bar)
+{
+    if (bar->l <= 0 || bar->l > fminf(bar->o, bar->c) || bar->h < fmaxf(bar->o, bar->c)) return;
+    if (out->count == DESK_HUD_KLINE_MAX_CANDLES) {
+        --out->count;
+        memmove(out->candles, out->candles + 1, out->count * sizeof(*bar));
+    }
+    out->candles[out->count++] = *bar;
+}
+
+static bool time_label(const char *s, bool daily, char out[6])
+{
+    if (!s) return false;
+    if (strlen(s) >= 10 && s[4] == '-') {
+        if (!daily && (s[10] != ' ' && s[10] != 'T')) return false;
+        s += daily ? 5 : 11;
+    }
+    if (strlen(s) < 5 || s[2] != (daily ? '-' : ':') ||
+        strspn(s, "0123456789") != 2 || strspn(s+3, "0123456789") < 2) return false;
+    int a = (s[0]-'0')*10+s[1]-'0', b = (s[3]-'0')*10+s[4]-'0';
+    if (daily ? (a < 1 || a > 12 || b < 1 || b > 31) : (a > 23 || b > 59)) return false;
+    memcpy(out, s, 5);
+    out[5] = 0;
+    return true;
+}
+
+static void minute_bars(const cJSON *rows, desk_hud_kline_t *out)
+{
+    const cJSON *row;
+    char previous_date[11] = "";
+    cJSON_ArrayForEach(row, rows) {
+        desk_hud_kline_candle_t bar = {0};
+        const cJSON *price = NULL;
+        const char *stamp = NULL, *date = NULL;
+        if (cJSON_IsArray(row)) {
+            price = cJSON_GetArrayItem(row, 1);
+            stamp = cJSON_GetStringValue(cJSON_GetArrayItem(row, 0));
+            if (stamp && strlen(stamp) == 10 && stamp[4] == '-') {
+                date = stamp;
+                const cJSON *field;
+                cJSON_ArrayForEach(field, row) {
+                    if (time_label(cJSON_GetStringValue(field), false, bar.t)) {
+                        stamp = field->valuestring;
+                        if (field == price) price = field->next;
+                        break;
+                    }
+                }
+            }
+        } else {
+            const char *keys[] = {"datetime","time","t","d"};
+            for (size_t i = 0; i < 4 && !stamp; ++i)
+                stamp = cJSON_GetStringValue(FIELD(row, keys[i]));
+            date = cJSON_GetStringValue(FIELD(row, "date"));
+            price = FIELD(row,"p");
+            if (!price) price = FIELD(row,"price");
+            if (!price) price = FIELD(row,"c");
+        }
+        if (!time_label(stamp, false, bar.t) || !read_json_float(price, &bar.c) || bar.c <= 0) continue;
+        if (strlen(stamp) >= 10 && stamp[4] == '-') date = stamp;
+        char day[11] = "";
+        if (date) snprintf(day, sizeof(day), "%.10s", date);
+        bar.t[4] = bar.t[4] < '5' ? '0' : '5';
+        desk_hud_kline_candle_t *last = out->count ? &out->candles[out->count-1] : NULL;
+        if (last && !strcmp(last->t, bar.t) && !strcmp(day, previous_date)) {
+            last->h = fmaxf(last->h, bar.c);
+            last->l = fminf(last->l, bar.c);
+            last->c = bar.c;
+        } else {
+            bar.o = bar.l = bar.h = bar.c;
+            append_bar(out, &bar);
+            strcpy(previous_date, day);
+        }
+    }
+}
+
+bool desk_hud_bridge_parse_sina_kline(const char *jsonp, const char *symbol, const char *interval,
+                                      desk_hud_kline_t *out)
+{
+    begin_chart(out, symbol, interval);
+    const char *p = jsonp + strspn(jsonp, " \t\r\n");
+    if (!strncmp(p, "/*", 2)) {
+        p = strstr(p+2, "*/");
+        if (!p) return false;
+        p += 2;
+    }
+    const char *open = strchr(p, '('), *close = strrchr(p, ')');
+    if (!open || !close || close <= open) return false;
+    const char *tail;
+    cJSON *root = cJSON_ParseWithLengthOpts(open+1, close-open-1, &tail, false);
+    if (!root) return false;
+    while (tail < close && isspace((unsigned char)*tail)) ++tail;
+    if (tail == close && cJSON_IsArray(root)) {
+        const cJSON *row;
+        cJSON_ArrayForEach(row, root) {
+            desk_hud_kline_candle_t bar;
+            if (time_label(cJSON_GetStringValue(FIELD(row,"d")), !strcmp(interval,"1d"), bar.t) &&
+                read_json_float(FIELD(row,"o"), &bar.o) && read_json_float(FIELD(row,"h"), &bar.h) &&
+                read_json_float(FIELD(row,"l"), &bar.l) && read_json_float(FIELD(row,"c"), &bar.c))
+                append_bar(out, &bar);
+        }
+    } else if (tail == close) {
+        const cJSON *rows = FIELD(root,"minLine_1d");
+        if (!rows) rows = FIELD(FIELD(FIELD(root,"result"),"data"),"minLine_1d");
+        if (cJSON_IsArray(rows)) minute_bars(rows, out);
+    }
+    cJSON_Delete(root);
+    return out->count > 0;
+}
+
+bool desk_hud_bridge_parse_yahoo_kline(const char *json, const char *symbol, const char *interval,
+                                       desk_hud_kline_t *out)
+{
+    begin_chart(out, symbol, interval);
+    cJSON *root = cJSON_Parse(json);
+    const cJSON *result = cJSON_GetArrayItem(FIELD(FIELD(root,"chart"),"result"),0);
+    const cJSON *quote = cJSON_GetArrayItem(FIELD(FIELD(result,"indicators"),"quote"),0);
+    const cJSON *ts = FIELD(result,"timestamp"), *opens = FIELD(quote,"open"), *highs = FIELD(quote,"high"),
+                *lows = FIELD(quote,"low"), *closes = FIELD(quote,"close");
+    if (cJSON_IsArray(ts) && cJSON_IsArray(opens) && cJSON_IsArray(highs) &&
+        cJSON_IsArray(lows) && cJSON_IsArray(closes)) {
+        for (ts=ts->child, opens=opens->child, highs=highs->child, lows=lows->child, closes=closes->child;
+             ts && opens && highs && lows && closes;
+             ts=ts->next, opens=opens->next, highs=highs->next, lows=lows->next, closes=closes->next) {
+            desk_hud_kline_candle_t bar;
+            if (!cJSON_IsNumber(ts) || !(ts->valuedouble >= 0 && ts->valuedouble <= 253402214399.) ||
+                !read_json_float(opens,&bar.o) || !read_json_float(highs,&bar.h) ||
+                !read_json_float(lows,&bar.l) || !read_json_float(closes,&bar.c)) continue;
+            time_t local = (time_t)ts->valuedouble + 8*3600;
+            struct tm tm;
+            if (gmtime_r(&local,&tm) &&
+                strftime(bar.t,sizeof(bar.t),!strcmp(interval,"1d") ? "%m-%d" : "%H:%M",&tm))
+                append_bar(out,&bar);
+        }
+    }
+    cJSON_Delete(root);
+    return out->count > 0;
+}
+
+bool desk_hud_bridge_parse_lrc(const char *lrc, desk_hud_lyrics_t *out)
+{
+    size_t used = 0;
+    out->count = 0;
+    while (lrc && *lrc && out->count < DESK_HUD_LYRICS_MAX_LINES) {
+        const char *line = lrc, *end = line + strcspn(line,"\r\n");
+        lrc = end + strspn(end,"\r\n");
+        if (*line != '[') continue;
+        const char *p = line + 1;
+        size_t digits = strspn(p,"0123456789");
+        if (!digits || digits > 5 || p[digits] != ':') continue;
+        uint64_t ms = strtoul(p,NULL,10) * 60000ULL;
+        p += digits + 1;
+        if (strspn(p,"0123456789") != 2 || p[0] > '5') continue;
+        ms += strtoul(p,NULL,10) * 1000;
+        p += 2;
+        if (*p == '.' || *p == ':') {
+            digits = strspn(++p,"0123456789");
+            if (!digits || digits > 3) continue;
+            ms += strtoul(p,NULL,10) * (digits == 1 ? 100 : digits == 2 ? 10 : 1);
+            p += digits;
+        }
+        if (*p++ != ']' || ms > UINT32_MAX || (out->count && ms < out->ms[out->count-1])) continue;
+        while (p < end && isspace((unsigned char)*p)) ++p;
+        while (end > p && isspace((unsigned char)end[-1])) --end;
+        size_t len = end - p;
+        if (!len) continue;
+        if (len >= sizeof(out->text)-used) break;
+        out->ms[out->count] = ms;
+        out->offset[out->count++] = used;
+        memcpy(out->text+used,p,len);
+        used += len;
+        out->text[used++] = 0;
+    }
+    return out->count > 0;
+}
+
+bool desk_hud_bridge_parse_netease_search_id(const char *json, char *song_id, size_t cap)
+{
+    cJSON *root = cJSON_Parse(json);
+    const cJSON *id = FIELD(cJSON_GetArrayItem(FIELD(FIELD(root,"result"),"songs"),0),"id");
+    bool ok = cJSON_IsNumber(id) && id->valuedouble >= 1 && id->valuedouble < 0x1p53 &&
+              floor(id->valuedouble) == id->valuedouble;
+    int len = ok ? snprintf(song_id, cap, "%.0f", id->valuedouble) : 0;
+    cJSON_Delete(root);
+    return len > 0 && (size_t)len < cap;
+}
+
+bool desk_hud_bridge_parse_netease_lyric(const char *json, desk_hud_lyrics_t *out)
+{
+    cJSON *root = cJSON_Parse(json);
+    bool ok = desk_hud_bridge_parse_lrc(cJSON_GetStringValue(FIELD(FIELD(root,"lrc"),"lyric")),out);
+    cJSON_Delete(root);
+    return ok;
+}
+
+bool desk_hud_bridge_parse_lrclib_search(const char *json, desk_hud_lyrics_t *out)
+{
+    cJSON *root = cJSON_Parse(json);
+    out->count = 0;
+    const cJSON *item;
+    if (cJSON_IsArray(root)) {
+        cJSON_ArrayForEach(item, root) {
+            if (desk_hud_bridge_parse_lrc(cJSON_GetStringValue(FIELD(item,"syncedLyrics")),out)) break;
+        }
+    }
+    cJSON_Delete(root);
+    return out->count > 0;
 }

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/time.h>
 
 #include "ble_music.h"
 #include "bsp/esp32_s3_touch_rlcd_4_2b.h"
@@ -103,6 +104,8 @@ static void update_battery(desk_hud_snapshot_t *state, bool battery_ready)
 }
 
 /* 合并桥接结果，供页面读取。 */
+static bool system_synced, rtc_write_pending, rtc_ready;
+
 static void update_bridge(desk_hud_snapshot_t *state)
 {
     static desk_hud_bridge_data_t remote;
@@ -120,9 +123,31 @@ static void update_bridge(desk_hud_snapshot_t *state)
     state->pc = remote.online ? remote.pc : (desk_hud_pc_stats_t){0};
     state->ai_status = remote.ai_status;
     state->ai_usage = remote.ai_usage;
-    memcpy(state->market, remote.market, sizeof(state->market));
-    state->market_count = remote.market_count;
+    static desk_hud_quote_t direct_market[DESK_HUD_MARKET_MAX];
+    static uint8_t direct_market_count;
+    desk_hud_network_read_market(direct_market, &direct_market_count);
+    bool use_direct = direct_market_count && !(remote.online && remote.market_count);
+    memcpy(state->market, use_direct ? direct_market : remote.market, sizeof(state->market));
+    state->market_count = use_direct ? direct_market_count : remote.market_count;
     state->bridge_online = remote.online;
+    static desk_hud_ble_pc_data_t ble_pc;
+    static int64_t last_ble_rx_us;
+    ble_music_read_pc_data(&ble_pc, &last_ble_rx_us);
+    bool ble_fresh = last_ble_rx_us > 0 && esp_timer_get_time() - last_ble_rx_us <= 30000000LL;
+    if (!remote.online && ble_fresh) {
+        if (ble_pc.has_ai) state->ai_status = ble_pc.ai_status;
+        if (ble_pc.has_usage) state->ai_usage = ble_pc.ai_usage;
+        if (ble_pc.has_pc) state->pc = ble_pc.pc;
+        state->bridge_online = true;
+        if (!system_synced && ble_pc.has_unix && ble_pc.unix_time > 1700000000ULL &&
+            ble_pc.unix_time <= INT64_MAX) {
+            struct timeval tv = {.tv_sec = ble_pc.unix_time};
+            if (settimeofday(&tv, NULL) == 0) {
+                system_synced = true;
+                rtc_write_pending = rtc_ready;
+            }
+        }
+    }
 }
 
 /* 将选中标的与周期交给网络层。 */
@@ -250,14 +275,13 @@ static void local_task(void *arg)
     ESP_LOGI(TAG, "local_task started, free internal heap=%u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 
     bool battery_ready = arg != NULL;
-    bool rtc_ready = check_peripheral("RTC init", pcf_init());
+    rtc_ready = check_peripheral("RTC init", pcf_init());
     bool sht_ready = check_peripheral("SHTC3 init", shtc3_init());
     bool button_ready = check_peripheral("USER init", bsp_user_button_init());
 
     static desk_hud_snapshot_t state = {.device.wifi_valid = true};
     uint32_t handled_presses = 0;
-    bool system_synced = false;
-    bool rtc_write_pending = false;
+    int64_t last_touch = bsp_touch_get_last_activity_us();
     bool redraw = true;
     int64_t next_clock = 0;
     int64_t next_environment = 0, last_button = esp_timer_get_time(), last_io = -10000000;
@@ -314,6 +338,14 @@ static void local_task(void *arg)
                 ble_music_set_battery(state.device.battery_pct, state.device.battery_valid);
             next_battery = now + 100000;
         }
+        bool sleeping = desk_hud_network_is_sleeping();
+        bool ble = ble_music_any_connected();
+        desk_hud_wifi_power_mode_t mode = desk_hud_network_get_power_mode();
+        redraw |= sleeping != state.device.wifi_sleeping || ble != state.device.ble_connected ||
+                  mode != state.device.wifi_power_mode;
+        state.device.wifi_sleeping = sleeping;
+        state.device.ble_connected = ble;
+        state.device.wifi_power_mode = mode;
         bool wifi = desk_hud_network_connected();
         if (wifi != state.device.wifi_connected) {
             if (wifi) next_lyrics = 0;
@@ -361,6 +393,11 @@ static void local_task(void *arg)
         }
 
         uint32_t presses = button_ready ? bsp_user_button_get_press_count() : 0;
+        int64_t touch = bsp_touch_get_last_activity_us();
+        if (touch != last_touch || presses != handled_presses) {
+            last_touch = touch;
+            redraw = true;
+        }
         /* 各模块合并为每 10 秒一条汇总，避免在 20 毫秒任务循环中反复输出。 */
         if (now >= next_status_log) {
             log_status_summary(&state, &music, battery_ready);
@@ -383,6 +420,8 @@ static void local_task(void *arg)
             page = desk_hud_ui_get_page();
             /* 行情页或图表弹窗使用 1.5 秒请求周期（省电 3 秒），其他页使用 4 秒（省电 15 秒）。 */
             bool market = page == 3 || desk_hud_ui_kline_open();
+            desk_hud_network_set_activity_hints(state.device.usb_connected, market || lyrics_waiting ||
+                (page == 6 && music.connected && music.title[0] && !lyrics.count && lyrics_attempts < 5));
             desk_hud_network_set_poll_interval_ms(market ? (eco ? 3000 : 1500) : (eco ? 15000 : 4000));
             /* 仅在扩展页且存在 ADC 通道时转换：正常每秒、省电每 5 秒；其余情况取缓存。 */
             bool adc = page == 5 && desk_hud_ext_io_has_adc();
@@ -453,6 +492,7 @@ void app_main(void)
     desk_hud_ui_init(lv_screen_active());
     desk_hud_ui_set_ext_io_cb(set_ext_io);
     desk_hud_ui_set_kline_request_cb(request_kline);
+    desk_hud_ui_set_wifi_power_cb(desk_hud_network_set_power_mode);
     desk_hud_ui_set_wifi_callbacks(desk_hud_network_scan_wifi, desk_hud_network_connect_wifi);
     desk_hud_ui_set_music_command_cb(ble_music_command);
     bsp_display_unlock();

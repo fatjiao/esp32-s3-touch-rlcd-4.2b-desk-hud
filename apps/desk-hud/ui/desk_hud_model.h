@@ -10,6 +10,12 @@
 #define DESK_HUD_POINTS_MAX 20
 #define DESK_HUD_KLINE_MAX_CANDLES 84
 #define DESK_HUD_WEEK_DAYS 7
+typedef enum {
+    DESK_HUD_WIFI_POWER_ALWAYS = 0,
+    DESK_HUD_WIFI_POWER_ONDEMAND = 1,
+    DESK_HUD_WIFI_POWER_BLE_ONLY = 2,
+} desk_hud_wifi_power_mode_t;
+
 #define DESK_HUD_WIFI_MAX_APS 8
 #define DESK_HUD_WIFI_SSID_BYTES 32
 #define DESK_HUD_WIFI_PASSWORD_BYTES 64
@@ -64,6 +70,8 @@ typedef struct {
     /* 当前是否采用低频刷新及采样周期。 */
     bool eco_mode;
     /* 电池样本有效、Wi-Fi 已连接及 Wi-Fi 状态有效分别独立表示。 */
+    bool ble_connected, wifi_sleeping;
+    desk_hud_wifi_power_mode_t wifi_power_mode;
     bool battery_valid, wifi_connected, wifi_valid;
 } desk_hud_device_t;
 
