@@ -244,6 +244,21 @@ typedef struct {
     bool cpu_valid, mem_valid, disk_valid, uptime_valid;
 } desk_hud_pc_stats_t;
 
+/* 匿名联合共享主机指标布局，解析和绘图均使用 host 视图。 */
+typedef struct {
+    union {
+        desk_hud_pc_stats_t host;
+        struct {
+            float cpu_pct, mem_pct, mem_used_gb, mem_total_gb, disk_pct, disk_free_gb;
+            uint64_t uptime_min;
+            bool cpu_valid, mem_valid, disk_valid, uptime_valid;
+        };
+    };
+    float load_1m;
+    char summary[48];
+    bool load_valid, valid, stale, all_ok;
+} desk_hud_server_stats_t;
+
 #define DESK_HUD_EXT_IO_COUNT 6
 
 /* 扩展排针的互斥工作模式。 */
@@ -275,6 +290,7 @@ typedef struct {
     desk_hud_usage_t ai_usage;
     desk_hud_quote_t market[DESK_HUD_MARKET_MAX];
     desk_hud_pc_stats_t pc;
+    desk_hud_server_stats_t server;
     desk_hud_ext_io_t ext_io[DESK_HUD_EXT_IO_COUNT];
     /* 行情数组中可遍历的有效条目数，最多 8 项。 */
     uint8_t market_count;

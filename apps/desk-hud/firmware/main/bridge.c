@@ -229,7 +229,7 @@ static void read_quote(const cJSON *data, desk_hud_quote_t *out)
     }
 }
 
-static void read_pc(const cJSON *data, desk_hud_pc_stats_t *out)
+static void read_host_metrics(const cJSON *data, desk_hud_pc_stats_t *out)
 {
     out->cpu_valid = read_float(FIELD(data, "cpu_pct"), &out->cpu_pct);
     out->mem_valid = read_float(FIELD(data, "mem_pct"), &out->mem_pct) &&
@@ -240,6 +240,36 @@ static void read_pc(const cJSON *data, desk_hud_pc_stats_t *out)
     const cJSON *uptime = FIELD(data, "uptime_min");
     out->uptime_valid = cJSON_IsNumber(uptime) && uptime->valuedouble >= 0;
     out->uptime_min = count(uptime);
+}
+
+static void read_pc(const cJSON *data, desk_hud_pc_stats_t *out)
+{
+    read_host_metrics(data, out);
+}
+
+static bool read_server(const cJSON *data, desk_hud_server_stats_t *out)
+{
+    *out = (desk_hud_server_stats_t){0};
+    if (!cJSON_IsObject(data) || cJSON_IsFalse(FIELD(data, "valid"))) return false;
+    read_host_metrics(data, &out->host);
+    out->load_valid = read_float(FIELD(data, "load_1m"), &out->load_1m) && out->load_1m >= 0;
+    out->valid = out->cpu_valid && out->mem_valid && out->disk_valid && out->uptime_valid &&
+                 out->load_valid && within(FIELD(data, "cpu_pct"), 0, 100) &&
+                 within(FIELD(data, "mem_pct"), 0, 100) && within(FIELD(data, "disk_pct"), 0, 100) &&
+                 cJSON_IsString(FIELD(data, "summary")) && cJSON_IsBool(FIELD(data, "all_ok"));
+    copy_string(out->summary, sizeof(out->summary), FIELD(data, "summary"));
+    out->all_ok = cJSON_IsTrue(FIELD(data, "all_ok"));
+    out->stale = cJSON_IsTrue(FIELD(data, "stale"));
+    return out->valid;
+}
+
+bool desk_hud_bridge_parse_server(const char *json, desk_hud_server_stats_t *out)
+{
+    if (!json || !out) return false;
+    cJSON *root = cJSON_ParseWithOpts(json, NULL, true);
+    bool valid = read_server(root, out);
+    cJSON_Delete(root);
+    return valid;
 }
 
 /* 从桥接响应提取各页面共用的快照字段。 */
@@ -262,13 +292,14 @@ bool desk_hud_bridge_parse_pc_ble(const char *json, desk_hud_ble_pc_data_t *out)
         read_agent(FIELD(status, "codex"), &out->ai_status.codex);
         read_agent(FIELD(status, "antigravity"), &out->ai_status.antigravity);
     }
+    out->has_server = read_server(FIELD(root, "server"), &out->server);
     if (out->has_usage) read_usage(usage, &out->ai_usage);
     if (cJSON_IsObject(pc)) {
         read_pc(pc, &out->pc);
         out->has_pc = out->pc.cpu_valid || out->pc.mem_valid || out->pc.disk_valid || out->pc.uptime_valid;
     }
     cJSON_Delete(root);
-    return out->has_ai || out->has_usage || out->has_pc;
+    return out->has_ai || out->has_usage || out->has_pc || out->has_server;
 }
 
 bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out)
@@ -289,6 +320,7 @@ bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out)
         read_agent(FIELD(status, "codex"), &out->ai_status.codex);
         read_agent(FIELD(status, "antigravity"), &out->ai_status.antigravity);
         read_usage(usage, &out->ai_usage);
+        read_server(FIELD(root, "server"), &out->server);
         read_pc(FIELD(root, "pc"), &out->pc);
 
         const cJSON *quote = NULL;

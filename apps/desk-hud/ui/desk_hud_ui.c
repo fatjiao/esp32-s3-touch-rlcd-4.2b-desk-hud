@@ -183,6 +183,8 @@ static HUD_EXT_BSS struct {
     lv_obj_t *axis[3], *mid_time, *window, *period[2];
     /* 每个可见槽各用一个影线和一个实体对象，窗口平移时复用这 42 对对象。 */
     lv_obj_t *wicks[42], *bodies[42];
+    bool server_tab;
+    lv_obj_t *pc_tabs[2], *pc_title[3], *pc_footer, *pc_summary;
     lv_obj_t *pc_value[3], *pc_fill[3], *uptime;
     /* 值标签显示电池读数，状态标签显示电源状态，两者位于排针行上方。 */
     /* 同页切换控制列表与排针图，保留各路控制状态。 */
@@ -818,7 +820,20 @@ static void render_market(void)
 /* 更新主机状态页面控件。 */
 static void render_pc(void)
 {
-    const desk_hud_pc_stats_t *pc = &ui.data.pc;
+    const desk_hud_server_stats_t *server = &ui.data.server;
+    bool cloud = ui.server_tab;
+    const desk_hud_pc_stats_t empty = {0};
+    const desk_hud_pc_stats_t *pc = cloud ? (server->valid ? &server->host : &empty) : &ui.data.pc;
+    invert(ui.pc_tabs[0], !cloud);
+    invert(ui.pc_tabs[1], cloud);
+    lv_label_set_text(ui.pc_title[2], cloud ? "根盘空间" : "C 盘空间");
+    bool alarm = cloud && server->valid && !server->all_ok;
+    invert(ui.pc_footer, alarm);
+    lv_obj_set_style_text_color(ui.pc_summary, alarm ? lv_color_white() : lv_color_black(), 0);
+    lv_obj_set_style_text_color(ui.uptime, alarm ? lv_color_white() : lv_color_black(), 0);
+    set_text(ui.pc_summary, cloud ? (server->valid ? server->summary : "未配置或未连上云端探针") : "运行时间");
+    lv_obj_set_width(ui.pc_summary, cloud && server->valid ? 168 : 310);
+    hide(ui.uptime, cloud && !server->valid);
     const float values[] = {pc->cpu_pct, pc->mem_pct, pc->disk_pct};
     const bool valid[] = {pc->cpu_valid, pc->mem_valid, pc->disk_valid};
     for (unsigned i = 0; i < 3; i++) {
@@ -833,9 +848,13 @@ static void render_pc(void)
     if (valid[2]) lv_label_set_text_fmt(ui.pc_value[2], "%.1f%%   剩余 %.1f GB",
                                        pc->disk_pct, pc->disk_free_gb);
     if (pc->uptime_valid) {
-        lv_label_set_text_fmt(ui.uptime, "运行时间   %" PRIu64 "时 %02" PRIu64 "分",
-                              pc->uptime_min / 60, pc->uptime_min % 60);
-    } else lv_label_set_text(ui.uptime, "运行时间   --");
+        uint64_t minutes = pc->uptime_min;
+        const char *cache = cloud && server->stale ? "[缓存]" : "";
+        if (minutes >= 1440) lv_label_set_text_fmt(ui.uptime, "运行 %" PRIu64 "天%" PRIu64 "时%s",
+                                                  minutes / 1440, minutes / 60 % 24, cache);
+        else lv_label_set_text_fmt(ui.uptime, "运行 %" PRIu64 "时%" PRIu64 "分%s",
+                                   minutes / 60, minutes % 60, cache);
+    } else lv_label_set_text(ui.uptime, "--");
 }
 
 /* 更新排针状态行页面控件。 */
@@ -1536,22 +1555,34 @@ static void build_market(lv_obj_t *tile)
     hide(ui.overlay, true);
 }
 
+static void select_pc_tab(lv_event_t *event)
+{
+    ui.server_tab = (uintptr_t)lv_event_get_user_data(event) != 0;
+    render_pc();
+}
+
 /* 创建主机状态页面控件。 */
 static void build_pc(lv_obj_t *tile)
 {
+    ui.pc_tabs[0] = action(tile, 8, 6, 166, 26, "本机 PC", select_pc_tab, 0);
+    ui.pc_tabs[1] = action(tile, 182, 6, 166, 26, "云端 Hermes", select_pc_tab, 1);
     const char *names[] = {"CPU 占用", "内存占用", "C 盘空间"};
     for (unsigned i = 0; i < 3; i++) {
-        /* 每项资源占 74 像素，数值和用量条放在同一卡片内。 */
-        lv_obj_t *row = box(tile, 8, 8 + 74 * i, 340, 66, 2);
+        /* 每项资源占 64 像素，数值和用量条放在同一卡片内。 */
+        lv_obj_t *row = box(tile, 8, 38 + 64 * i, 340, 58, 2);
         lv_obj_set_style_radius(row, 10, 0);
-        label(row, 9, 5, 105, names[i]);
+        ui.pc_title[i] = label(row, 9, 5, 105, names[i]);
         ui.pc_value[i] = label(row, 114, 5, 212, "");
         lv_obj_set_style_text_align(ui.pc_value[i], LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_t *track = box(row, 9, 34, 316, 19, 2);
-        ui.pc_fill[i] = box(track, 3, 3, 0, 13, 0);
+        lv_obj_t *track = box(row, 9, 30, 316, 17, 2);
+        ui.pc_fill[i] = box(track, 3, 3, 0, 11, 0);
         invert(ui.pc_fill[i], true);
     }
-    ui.uptime = label(box(tile, 8, 230, 340, 36, 2), 9, 7, 316, "");
+    ui.pc_footer = box(tile, 8, 230, 340, 38, 2);
+    ui.pc_summary = label(ui.pc_footer, 7, 7, 168, "");
+    lv_label_set_long_mode(ui.pc_summary, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    ui.uptime = label(ui.pc_footer, 177, 7, 151, "");
+    lv_obj_set_style_text_align(ui.uptime, LV_TEXT_ALIGN_RIGHT, 0);
 }
 
 /* 按背面所见从左到右排列，上行为 A 排，下行为 B 排。 */

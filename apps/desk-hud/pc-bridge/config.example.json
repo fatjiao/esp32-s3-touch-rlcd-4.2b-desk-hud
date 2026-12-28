@@ -1,4 +1,6 @@
 {
+  "server_url": "",
+  "server_token": "",
   "host": "0.0.0.0",
   "ble_enabled": true,
   "ble_device_name": "fatjiao DeskHUD",

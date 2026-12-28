@@ -470,6 +470,13 @@
   .token-day-plot span { width: 23px; background: #000; }
 
   .stats-page { gap: 6px; }
+  .stats-page .stats-row:not(.uptime) { height: 58px; }
+  .stats-page .pc-track { height: 17px; }
+  .host-tabs { display: flex; gap: 8px; }
+  .host-tabs button { flex: 1; height: 26px; }
+  .host-tabs [aria-pressed="true"], .stats-row.uptime.alarm { background: #000; color: #fff; }
+  .stats-row.uptime { min-height: 36px; font-size: 13px; }
+  #pcSummary { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .stats-row { border: 2px solid #000; padding: 4px 8px; min-height: 51px; color: #000; }
   .stats-row.uptime { display: flex; align-items: center; gap: 12px; font-weight: 700; }
   .pc-track { height: 19px; border: 2px solid #000; padding: 1px; margin-top: 4px; }
@@ -932,10 +939,11 @@
           </div>
 
           <div class="page stats-page">
-            <div class="stats-row"><div class="row"><b>CPU</b><span id="pcCpu" class="mono"></span></div><div class="pc-track"><div id="pcCpuBar"></div></div></div>
-            <div class="stats-row"><div class="row"><b>内存</b><span id="pcMem" class="mono"></span></div><div class="pc-track"><div id="pcMemBar"></div></div></div>
-            <div class="stats-row"><div class="row"><b>C 盘</b><span id="pcDisk" class="mono"></span></div><div class="pc-track"><div id="pcDiskBar"></div></div></div>
-            <div class="stats-row uptime">开机时长 <span id="pcUptime" class="mono"></span></div>
+            <div class="host-tabs"><button id="localTab">本机 PC</button><button id="cloudTab">云端 Hermes</button></div>
+            <div class="stats-row"><div class="row"><b>CPU 占用</b><span id="pcCpu" class="mono"></span></div><div class="pc-track"><div id="pcCpuBar"></div></div></div>
+            <div class="stats-row"><div class="row"><b>内存占用</b><span id="pcMem" class="mono"></span></div><div class="pc-track"><div id="pcMemBar"></div></div></div>
+            <div class="stats-row"><div class="row"><b id="pcDiskTitle">C 盘空间</b><span id="pcDisk" class="mono"></span></div><div class="pc-track"><div id="pcDiskBar"></div></div></div>
+            <div class="stats-row uptime"><span id="pcSummary"></span> <span id="pcUptime" class="mono"></span></div>
           </div>
 
           <div class="page io-page">
@@ -1887,7 +1895,26 @@ function renderHomeQuotes(quotes) {
   }
 }
 
-function renderPc(pc = {}) {
+let cloudTab = false;
+let latestHosts = {};
+for (const [id, cloud] of [["localTab", false], ["cloudTab", true]]) {
+  el(id).addEventListener("click", () => {
+    cloudTab = cloud;
+    drawHost();
+  });
+}
+function renderPc(pc, server) {
+  latestHosts = {pc, server};
+  drawHost();
+}
+function drawHost() {
+  const server = latestHosts.server;
+  const pc = (cloudTab ? server?.valid && server : latestHosts.pc) || {};
+  el("localTab").setAttribute("aria-pressed", !cloudTab);
+  el("cloudTab").setAttribute("aria-pressed", cloudTab);
+  put("pcDiskTitle", cloudTab ? "根盘空间" : "C 盘空间");
+  put("pcSummary", cloudTab ? (server?.valid ? server.summary : "未配置或未连上云端探针") : "运行时间");
+  el("pcSummary").parentElement.classList.toggle("alarm", !!(cloudTab && server?.valid && !server.all_ok));
   const metric = (id, pct, detail = "") => {
     put(id, pct == null ? "--" : pct.toFixed(1) + "%" + detail);
     el(id + "Bar").style.width = Math.max(0, Math.min(100, pct ?? 0)) + "%";
@@ -1899,7 +1926,8 @@ function renderPc(pc = {}) {
   metric("pcDisk", pc.disk_pct, pc.disk_free_gb != null ? "   " + gb(pc.disk_free_gb) + " GB free" : "");
   const uptime = pc.uptime_min;
   put("pcUptime", uptime == null ? "--" :
-    Math.floor(uptime / 60) + "h " + String(uptime % 60).padStart(2, "0") + "m");
+    (uptime >= 1440 ? Math.floor(uptime / 1440) + "天" + Math.floor(uptime / 60) % 24 + "时" :
+     Math.floor(uptime / 60) + "时" + uptime % 60 + "分") + (cloudTab && server?.stale ? "[缓存]" : ""));
 }
 
 el("ioView").addEventListener("pointerdown", event => event.stopPropagation());
@@ -1969,7 +1997,7 @@ function restoreDemo() {
 
 function renderLive(s, reconnecting) {
   const {clock, weather, indoor, device, ai_status, ai_usage, market, pc} = s;
-  renderPc(pc);
+  renderPc(pc, s.server);
   renderHomeSystem(pc, true);
   const localTime = Date.parse(`${clock.date}T${clock.time}Z`);
   bridgeClock = {time:localTime, received:performance.now()};

@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from ble_push import BlePusher
-from collectors import ai_status, ai_usage, kline, lyrics, market, pc_stats, quota, weather
+from collectors import ai_status, ai_usage, kline, lyrics, market, pc_stats, quota, server_monitor, weather
 from collectors.remote import RemoteCache
 
 
@@ -38,6 +38,7 @@ class Bridge:
         self.quota_live = quota.quota_cache(cache_file=cache_root / "desk-hud" / "quota_cache.json")
         self.lyrics = lyrics.LyricsCache()
         self.pc = pc_stats.PCStats()
+        self.server = server_monitor.server_cache(config.get("server_url", ""), config.get("server_token", ""))
         self.state_path = Path(os.path.expandvars(config["codex_state_db"])).expanduser()
         self.weather = weather.weather_cache(ai_status.clip(config["city"], 32),
                                              ai_status.clip(config["city_zh"], 32))
@@ -96,7 +97,7 @@ class Bridge:
         now = datetime.now().astimezone()
         status = {k: dict(v) for k, v in self._status(now).items()}
         payload = dict(unix=int(now.timestamp()), ai_status=status,
-                       ai_usage=self._usage(now), pc=self.pc.read())
+                       ai_usage=self._usage(now), pc=self.pc.read(), server=self.server.read())
         while len(encode_json(payload)) >= 1800:
             row = max(status.values(), key=lambda r: len(r.get("title", "")))
             if not row.get("title"):
@@ -126,6 +127,7 @@ class Bridge:
             bridge_online=True,
             ai_status=status,
             ai_usage=self._usage(now),
+            server=self.server.read(),
             pc=self.pc.read(),
             market=[quotes[s] for s in self.watchlist],
         )
@@ -133,7 +135,7 @@ class Bridge:
     def health(self):
         # 健康接口从同一份快照提取来源与新鲜度，便于定位降级的采集器。
         snap = self.snapshot()
-        return dict(status="ok", collectors=dict(
+        return dict(status="ok", server=snap["server"], collectors=dict(
             ai_usage=snap["ai_usage"]["source"],
             ai_status={k: v["source"] for k, v in snap["ai_status"].items()},
             weather={k: snap["weather"][k] for k in ("source", "stale")},
@@ -178,6 +180,9 @@ def make_server(config):
             if path == "/api/v1/snapshot":
                 # 整包超限先缩短各行趋势，再次超限返回 500，避免发送残缺 JSON。
                 snapshot = bridge.snapshot()
+                # 未启用探针时保留 v1 HTTP 字段集合，内部快照及 BLE 始终携带占位值。
+                if not config.get("server_url"):
+                    snapshot.pop("server")
                 body = encode_json(snapshot)
                 if len(body) >= MAX_SNAPSHOT_BYTES:
                     # Keep all quote rows and their newest points under the firmware byte limit.

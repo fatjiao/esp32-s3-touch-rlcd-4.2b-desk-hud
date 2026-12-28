@@ -107,6 +107,13 @@ static void update_battery(desk_hud_snapshot_t *state, bool battery_ready)
 /* 合并桥接结果，供页面读取。 */
 static bool system_synced, rtc_write_pending, rtc_ready;
 
+static int64_t last_ble_rx_us;
+
+static bool ble_pc_fresh(void)
+{
+    return last_ble_rx_us > 0 && esp_timer_get_time() - last_ble_rx_us <= 30000000LL;
+}
+
 static void update_bridge(desk_hud_snapshot_t *state)
 {
     static EXT_RAM_BSS_ATTR desk_hud_bridge_data_t remote;
@@ -132,9 +139,14 @@ static void update_bridge(desk_hud_snapshot_t *state)
     state->market_count = use_direct ? direct_market_count : remote.market_count;
     state->bridge_online = remote.online;
     static EXT_RAM_BSS_ATTR desk_hud_ble_pc_data_t ble_pc;
-    static int64_t last_ble_rx_us;
+    static EXT_RAM_BSS_ATTR desk_hud_server_stats_t direct_server;
+    desk_hud_network_read_server(&direct_server);
+    if (!desk_hud_network_connected()) direct_server.stale = true;
     ble_music_read_pc_data(&ble_pc, &last_ble_rx_us);
-    bool ble_fresh = last_ble_rx_us > 0 && esp_timer_get_time() - last_ble_rx_us <= 30000000LL;
+    bool ble_fresh = ble_pc_fresh();
+    if (remote.online && remote.server.valid) state->server = remote.server;
+    else if (ble_fresh && ble_pc.has_server) state->server = ble_pc.server;
+    else state->server = direct_server.valid ? direct_server : (desk_hud_server_stats_t){0};
     if (!remote.online && ble_fresh) {
         if (ble_pc.has_ai) state->ai_status = ble_pc.ai_status;
         if (ble_pc.has_usage) state->ai_usage = ble_pc.ai_usage;
@@ -431,6 +443,7 @@ static void local_task(void *arg)
             /* 行情页或图表弹窗使用 1.5 秒请求周期（省电 3 秒），其他页使用 4 秒（省电 15 秒）。 */
             bool market = page == 3 || desk_hud_ui_kline_open();
             desk_hud_network_set_activity_hints(state.device.usb_connected, market || lyrics_waiting ||
+                (page == 4 && CONFIG_DESK_HUD_SERVER_URL[0] && !ble_pc_fresh()) ||
                 (page == 6 && music.connected && music.title[0] && !lyrics.count && lyrics_attempts < 5));
             desk_hud_network_set_poll_interval_ms(market ? (eco ? 3000 : 1500) : (eco ? 15000 : 4000));
             /* 仅在扩展页且存在 ADC 通道时转换：正常每秒、省电每 5 秒；其余情况取缓存。 */

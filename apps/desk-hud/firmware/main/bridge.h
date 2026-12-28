@@ -9,6 +9,7 @@ typedef struct {
     desk_hud_usage_t ai_usage;
     desk_hud_quote_t market[DESK_HUD_MARKET_MAX];
     desk_hud_pc_stats_t pc;
+    desk_hud_server_stats_t server;
     uint8_t market_count;
     bool online;
 } desk_hud_bridge_data_t;
@@ -23,9 +24,12 @@ typedef struct {
     desk_hud_ai_status_t ai_status;
     desk_hud_usage_t ai_usage;
     desk_hud_pc_stats_t pc;
-    bool has_unix, has_ai, has_usage, has_pc;
+    desk_hud_server_stats_t server;
+    bool has_unix, has_ai, has_usage, has_pc, has_server;
 } desk_hud_ble_pc_data_t;
 
+/* 解析直连探针响应。 */
+bool desk_hud_bridge_parse_server(const char *json, desk_hud_server_stats_t *out);
 bool desk_hud_bridge_parse_pc_ble(const char *json, desk_hud_ble_pc_data_t *out);
 bool desk_hud_bridge_parse(const char *json, desk_hud_bridge_data_t *out);
 /* 将行情响应转换为有界蜡烛数组。 */

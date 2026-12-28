@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_attr.h"
@@ -98,6 +99,7 @@ static atomic_int scan_status = -1;
 #endif
 
 static QueueHandle_t weather_queue;
+static QueueHandle_t server_queue;
 static QueueHandle_t bridge_queue;
 static QueueHandle_t kline_requests;
 static QueueHandle_t kline_results;
@@ -210,8 +212,8 @@ static esp_err_t http_event(esp_http_client_event_t *event)
 }
 
 /* 收集 HTTP 响应正文，供对应的数据解析器读取。 */
-static bool fetch_http(const char *url, int timeout_ms, const char *referer, const char *user_agent,
-                       char *body, size_t capacity)
+static bool fetch_http_auth(const char *url, int timeout_ms, const char *referer, const char *user_agent,
+                       char *body, size_t capacity, const char *bearer_token)
 {
     http_response_t response = {.body = body, .capacity = capacity};
     const esp_http_client_config_t config = {
@@ -233,6 +235,16 @@ static bool fetch_http(const char *url, int timeout_ms, const char *referer, con
 
     if (referer) esp_http_client_set_header(client, "Referer", referer);
     if (user_agent) esp_http_client_set_header(client, "User-Agent", user_agent);
+    if (bearer_token && *bearer_token) {
+        char *auth = NULL;
+        bool ok = asprintf(&auth, "Bearer %s", bearer_token) >= 0 &&
+                  esp_http_client_set_header(client, "Authorization", auth) == ESP_OK;
+        free(auth);
+        if (!ok) {
+            esp_http_client_cleanup(client);
+            return false;
+        }
+    }
     esp_err_t err = esp_http_client_perform(client);
     bool success = err == ESP_OK && esp_http_client_get_status_code(client) == 200 &&
                    esp_http_client_is_complete_data_received(client) && !response.overflow &&
@@ -242,6 +254,12 @@ static bool fetch_http(const char *url, int timeout_ms, const char *referer, con
         body[response.length] = '\0';
     }
     return success;
+}
+
+static bool fetch_http(const char *url, int timeout_ms, const char *referer, const char *user_agent,
+                       char *body, size_t capacity)
+{
+    return fetch_http_auth(url, timeout_ms, referer, user_agent, body, capacity, NULL);
 }
 
 static bool poll_bridge(desk_hud_bridge_data_t *out)
@@ -667,6 +685,8 @@ static void network_task(void *arg)
     int64_t next_sntp = 0;
     unsigned last_generation = 0;
     desk_hud_weather_t weather = {0};
+    desk_hud_server_stats_t server = {0};
+    int64_t next_server = 0;
     int64_t next_weather = 0;
     int64_t next_market = 0;
     static EXT_RAM_BSS_ATTR market_result_t market;
@@ -685,6 +705,7 @@ static void network_task(void *arg)
             }
             next_sntp = 0;
             last_generation = generation;
+            next_server = 0;
             next_weather = 0;
             next_market = 0;
             atomic_store(&bridge_seen_on_link, false);
@@ -702,6 +723,18 @@ static void network_task(void *arg)
                     ESP_LOGW(TAG, "SNTP init: %s", esp_err_to_name(err));
                     next_sntp = now + 30000000;
                 }
+            }
+
+            if (server_queue && now >= next_server) {
+                static EXT_RAM_BSS_ATTR char probe_body[4096];
+                desk_hud_server_stats_t sample;
+                if (fetch_http_auth(CONFIG_DESK_HUD_SERVER_URL, 4000, NULL, "DeskHUD/1.0",
+                                    probe_body, sizeof(probe_body), CONFIG_DESK_HUD_SERVER_TOKEN) &&
+                    desk_hud_bridge_parse_server(probe_body, &sample)) server = sample;
+                else server.stale = true;
+                xQueueOverwrite(server_queue, &server);
+                now = esp_timer_get_time();
+                next_server = now + (atomic_load(&poll_ms) <= 3000 ? 15000000 : 60000000);
             }
 
             if (now >= next_weather) {
@@ -814,6 +847,7 @@ esp_err_t desk_hud_network_start(void)
     ESP_RETURN_ON_ERROR(esp_wifi_set_ps(WIFI_PS_MIN_MODEM), TAG, "modem power save");
 
     market_queue = create_result_queue(sizeof(market_result_t));
+    if (CONFIG_DESK_HUD_SERVER_URL[0]) server_queue = create_result_queue(sizeof(desk_hud_server_stats_t));
     weather_queue = create_result_queue(sizeof(desk_hud_weather_t));
     bridge_queue = create_result_queue(sizeof(bridge_result_t));
     kline_requests = xQueueCreate(1, sizeof(kline_request_t));
@@ -825,7 +859,7 @@ esp_err_t desk_hud_network_start(void)
     TaskHandle_t kline_worker = NULL;
     TaskHandle_t lyrics_worker = NULL;
     TaskHandle_t network_worker = NULL;
-    if (market_queue && weather_queue && bridge_queue && kline_requests && kline_results && lyrics_requests && lyrics_results &&
+    if ((!CONFIG_DESK_HUD_SERVER_URL[0] || server_queue) && market_queue && weather_queue && bridge_queue && kline_requests && kline_results && lyrics_requests && lyrics_results &&
         wifi_requests && wifi_results &&
         xTaskCreateWithCaps(kline_task, "hud_kline", 8192, NULL, 3, &kline_worker,
                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS &&
@@ -842,7 +876,7 @@ esp_err_t desk_hud_network_start(void)
     if (lyrics_worker) vTaskDeleteWithCaps(lyrics_worker);
     if (network_worker) vTaskDeleteWithCaps(network_worker);
 
-    QueueHandle_t *result_queues[] = {&market_queue, &weather_queue, &bridge_queue, &kline_results, &lyrics_results, &wifi_results};
+    QueueHandle_t *result_queues[] = {&server_queue, &market_queue, &weather_queue, &bridge_queue, &kline_results, &lyrics_results, &wifi_results};
     for (size_t i = 0; i < sizeof(result_queues) / sizeof(result_queues[0]); ++i) {
         if (*result_queues[i]) vQueueDeleteWithCaps(*result_queues[i]);
         *result_queues[i] = NULL;
@@ -868,6 +902,11 @@ bool desk_hud_network_take_time_sync(void)
 }
 
 /* 获取最新桥接结果供本地任务合并。 */
+bool desk_hud_network_read_server(desk_hud_server_stats_t *out)
+{
+    return out && server_queue && xQueueReceive(server_queue, out, 0) == pdTRUE;
+}
+
 bool desk_hud_network_read_weather(desk_hud_weather_t *out)
 {
     return out && weather_queue && xQueueReceive(weather_queue, out, 0) == pdTRUE;
